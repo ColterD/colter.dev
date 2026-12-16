@@ -55,7 +55,7 @@
       const timer = setTimeout(() => ctrl.abort(), 6000);
       try {
         // no-cors: llm.colter.dev sends no CORS headers on GET, so the response is opaque; resolving proves reachability only, not HTTP success
-        await fetch("https://llm.colter.dev/v1/models", { signal: ctrl.signal, mode: "no-cors" });
+        await fetch("https://llm.colter.dev/v1", { signal: ctrl.signal, mode: "no-cors" });
         return `OmniRoute reachable (health unknown) · ${Math.round(performance.now() - t0)}ms (llm.colter.dev)`;
       } catch {
         return "OmniRoute unreachable";
