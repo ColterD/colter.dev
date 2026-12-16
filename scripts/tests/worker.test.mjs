@@ -309,3 +309,42 @@ test("fonts get a week-long cache; other assets keep their own headers", async (
   assert.equal(missing.status, 404);
   assert.notEqual(missing.headers.get("cache-control"), "public, max-age=604800");
 });
+
+test("an empty recent list keeps the template placeholder", async () => {
+  const html = await render(env({ repos: JSON.stringify({ recent: [], featured: {} }), health: { llm: UP, cp: UP } }));
+  assert.match(html, /<p class="recent-empty">none<\/p>/);
+});
+
+test("a repo with no pushed date reads as an em dash, not 1970", async () => {
+  const html = await render(env({ repos: JSON.stringify({ recent: [{ ...card("undated"), pushed: null }, { ...card("junk"), pushed: "not a date" }], featured: {} }), health: { llm: UP, cp: UP } }));
+  assert.equal((html.match(/<p class="card__updated">updated —/g) || []).length, 2);
+  assert.doesNotMatch(html, /\d+w ago/);
+});
+
+test("featured dates survive 30 newer repos pushing them off the first page", async () => {
+  const kv = {};
+  const c = ctx();
+  const page = [{ ...REPO, owner: { login: "o" } }];   // emily and coco are not on it
+  const fake = async (url) => {
+    const path = new URL(url).pathname;
+    if (path === "/user/repos") return Response.json(page);
+    if (path === "/repos/o/emily") return Response.json({ pushed_at: "2026-01-02T03:04:05Z" });
+    if (path === "/repos/o/coco") return Response.json({ message: "Not Found" }, { status: 404 });
+    return github({ status: { total_count: 1, state: "success" }, runs: [] })(url);
+  };
+  await withFetch(fake, async () => { await worker.scheduled({}, { ...env({ kv }), GITHUB_TOKEN: "t" }, c); await Promise.all(c.jobs); });
+  assert.deepEqual(JSON.parse(kv.repos).featured, { emily: "2026-01-02T03:04:05Z" });
+});
+
+test("a failing featured lookup keeps the previous cache", async () => {
+  const kv = {};
+  const c = ctx();
+  const fake = async (url) => {
+    const path = new URL(url).pathname;
+    if (path === "/user/repos") return Response.json([{ ...REPO, owner: { login: "o" } }]);
+    if (path === "/repos/o/emily") return new Response("{}", { status: 502 });
+    return github({ status: { total_count: 1, state: "success" }, runs: [] })(url);
+  };
+  await withFetch(fake, async () => { await worker.scheduled({}, { ...env({ kv }), GITHUB_TOKEN: "t" }, c); await Promise.all(c.jobs); });
+  assert.equal(kv.repos, undefined);
+});

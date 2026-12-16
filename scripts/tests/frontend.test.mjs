@@ -112,3 +112,112 @@ test("starfield: a desktop window resize always rebuilds the sky", () => {
   sky.resize(390, 780);
   assert.equal(sky.builds(), first + 1);
 });
+
+// --- settings: saved values are untrusted -------------------------------------------------------
+const fakeEl = () => ({
+  value: "", checked: false, dataset: {}, textContent: "", tabIndex: 0, inert: false,
+  classList: { add() {}, remove() {}, toggle() {}, contains: () => false },
+  setAttribute() {}, addEventListener() {}, focus() {},
+  querySelector: () => null, querySelectorAll: () => [],
+});
+
+function initSettings(saved) {
+  const props = {};
+  const root = { dataset: {}, classList: { toggle() {} }, style: { setProperty: (k, v) => { props[k] = v; } } };
+  const els = {};
+  const listeners = {};
+  const doc = {
+    documentElement: root,
+    getElementById: (id) => (els[id] ||= fakeEl()),
+    addEventListener: (type, fn) => { (listeners[type] ||= []).push(fn); },
+  };
+  const win = {
+    matchMedia: () => ({ matches: false }),
+    document: doc,
+    localStorage: { getItem: () => saved, setItem() {} },
+  };
+  win.window = win;
+  vm.runInNewContext(read("settings.js"), win);
+  listeners.DOMContentLoaded.forEach((fn) => fn());
+  return { props, root };
+}
+
+test("settings: a non-string accent colour does not break init", () => {
+  const { props } = initSettings('{"star":123}');
+  assert.equal(props["--star-rgb"], "157, 123, 224");
+});
+
+test("settings: unknown theme and out-of-range numbers are replaced or clamped", () => {
+  const { props, root } = initSettings('{"scaleBody":0,"theme":"old","cardAlpha":99,"scaleTitle":"big","scaleTagline":null}');
+  assert.equal(root.dataset.theme, "regal");
+  assert.equal(props["--scale-body"], "0.8");
+  assert.equal(props["--card-alpha"], "1");
+  assert.equal(props["--scale-title"], "1");
+  assert.equal(props["--scale-tagline"], "1");
+});
+
+test("settings: valid saved preferences are kept", () => {
+  const { props, root } = initSettings('{"theme":"nord","star":"#88c0d0","cardAlpha":0.5,"scaleBody":1.2}');
+  assert.equal(root.dataset.theme, "nord");
+  assert.equal(props["--star-rgb"], "136, 192, 208");
+  assert.equal(props["--card-alpha"], "0.5");
+  assert.equal(props["--scale-body"], "1.2");
+});
+
+test("settings: storage holding a non-object does not break init", () => {
+  for (const saved of ["[]", '"x"', "5", "null", "{"]) {
+    const { root } = initSettings(saved);
+    assert.equal(root.dataset.theme, "regal", saved);
+  }
+});
+
+// --- command palette search ---------------------------------------------------------------------
+function paletteResults(query, recent = []) {
+  let made = [];
+  const mk = () => ({
+    children: [], className: "", textContent: "", dataset: {}, id: "",
+    classList: { add() {}, remove() {}, toggle() {}, contains: () => false },
+    setAttribute() {}, addEventListener() {}, removeAttribute() {}, focus() {}, blur() {}, select() {},
+    contains: () => false,
+    append(...kids) { this.children.push(...kids); },
+  });
+  const input = Object.assign(mk(), { value: "" });
+  const list = Object.assign(mk(), { replaceChildren(...items) { made = items; }, querySelectorAll: () => [], querySelector: () => null });
+  const listeners = {};
+  input.addEventListener = (type, fn) => { listeners[type] = fn; };
+  input.closest = () => mk();
+  const doc = {
+    activeElement: null,
+    getElementById: (id) => (id === "command-input" ? input : id === "command-list" ? list : null),
+    createElement: () => mk(),
+    querySelectorAll: (sel) => (sel === "#repo-cards .card__title" ? recent.map((name) => ({ textContent: name, closest: () => ({}) })) : []),
+    addEventListener() {},
+  };
+  const win = { document: doc, matchMedia: () => ({ matches: false }), open() {}, colterToast() {}, navigator: {}, location: {} };
+  win.window = win;
+  vm.runInNewContext(read("command.js"), win);
+  input.value = query;
+  listeners.input();
+  return made.map((li) => li.children[0].textContent);
+}
+
+test("palette: a command is found by its group hint", () => {
+  assert.deepEqual(paletteResults("settings"), ["Display & accessibility"]);
+});
+
+test("palette: a substring of a very long repo name still matches", () => {
+  const name = "a".repeat(61) + "unicorn";
+  assert.deepEqual(paletteResults("unicorn", [name]), [name]);
+});
+
+test("palette: label prefixes still lead", () => {
+  assert.equal(paletteResults("emi")[0], "emily");
+  assert.equal(paletteResults("git")[0], "GitHub profile");
+});
+
+// --- console help -------------------------------------------------------------------------------
+test("console help shows projects as a call", () => {
+  const src = read("eastereggs.js");
+  assert.match(src, /colter\.projects\(\)/);
+  assert.doesNotMatch(src, /colter\.projects(?!\()/);
+});

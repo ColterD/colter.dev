@@ -53,7 +53,8 @@
     return cmds.map((c) => {
       const l = c.label.toLowerCase(); let score = -1;
       if (l.startsWith(q)) score = 100 - l.length;
-      else if (l.includes(q)) score = 60 - l.length;
+      else if (l.includes(q)) score = Math.max(1, 60 - l.length);   // floor: a long name must still match
+      else if ((c.hint || "").toLowerCase().includes(q)) score = 10;  // "settings", "service", "social" find their group
       else { let i = 0; for (const ch of l) { if (ch === q[i]) i++; if (i === q.length) break; } if (i === q.length) score = 20; }
       return { c, score };
     }).filter((x) => x.score >= 0).sort((a, b) => b.score - a.score).slice(0, 6).map((x) => x.c);
