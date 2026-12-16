@@ -352,10 +352,11 @@ const publicPath = (p) => new URL(`../../public/${p}`, import.meta.url);
 
 test("favicon, app icons, manifest and sitemap exist and are linked", () => {
   const html = read("index.html");
-  for (const f of ["favicon.ico", "apple-touch-icon.png", "icon-192.png", "icon-512.png", "manifest.webmanifest", "sitemap.xml", "lore.css"]) {
+  for (const f of ["favicon.ico", "favicon.svg", "apple-touch-icon.png", "icon-192.png", "icon-512.png", "manifest.webmanifest", "sitemap.xml", "lore.css"]) {
     assert.ok(existsSync(publicPath(f)), f);
   }
   assert.match(html, /<link rel="icon" href="\/favicon\.ico"/);
+  assert.match(html, /<link rel="icon" type="image\/svg\+xml" href="\/favicon\.svg"/);
   assert.match(html, /<link rel="apple-touch-icon" href="\/apple-touch-icon\.png"/);
   assert.match(html, /<link rel="manifest" href="\/manifest\.webmanifest"/);
 });
