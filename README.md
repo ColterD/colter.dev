@@ -39,7 +39,7 @@ public/                 Static assets (served as-is)
   index.html  styles.css  boot.js  main.js  ui.js  starfield.js  settings.js  command.js  eastereggs.js
   lore.css              Styles for the pages the Worker builds (/emily, /coco, 404); no inline styles anywhere
   og.png                Social card (generated from og.html)
-  favicon.ico  apple-touch-icon.png  icon-192.png  icon-512.png  manifest.webmanifest
+  favicon.ico  apple-touch-icon.png  icon-192.png  icon-512.png  icon-maskable-*.png  manifest.webmanifest
   sitemap.xml  llms.txt  privacy.txt  robots.txt  humans.txt  .well-known/security.txt
 og.html                 Source for regenerating public/og.png (1200×630)
 scripts/tests/          worker.test.mjs (Worker) and frontend.test.mjs (browser scripts in node:vm, CSS and static-asset checks)
@@ -62,7 +62,7 @@ The tracker only needs a **fine-grained PAT, read-only** (Metadata + Contents + 
 node --test scripts/tests/*.test.mjs
 ```
 
-Covers the HTML injection contract, cache ownership and KV-failure behaviour, asset handling, health-check semantics and the stale-snapshot cue, build-state lookup, the 404 page and CSP, and the browser scripts (settings, command palette, starfield) and CSS contracts. `deploy.sh` runs the same suite first and refuses to deploy if it fails. `deploy.sh` runs them first.
+Covers the HTML injection contract, cache ownership and KV-failure behaviour, asset handling, health-check semantics and the stale-snapshot cue, build-state lookup, the 404 page and CSP, and the browser scripts (settings, command palette, starfield) and CSS contracts. `deploy.sh` runs the same suite first and refuses to deploy if it fails.
 
 ## Deploy
 

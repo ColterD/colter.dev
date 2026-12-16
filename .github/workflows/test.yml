@@ -15,6 +15,11 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      # No dependencies and no build step: the runner's own Node runs the suite, the same command deploy.sh runs.
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+      # No dependencies and no build step: this is the same command deploy.sh runs.
       - run: node --version
       - run: node --test scripts/tests/*.test.mjs

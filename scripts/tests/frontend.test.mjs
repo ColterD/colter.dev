@@ -364,6 +364,10 @@ test("the web manifest is valid and every icon it names exists with the size it 
   const m = JSON.parse(read("manifest.webmanifest"));
   assert.equal(m.start_url, "/");
   assert.ok(m.icons.length >= 2);
+  // a maskable icon is cropped to its central circle, so it needs its own padded file
+  for (const icon of m.icons) assert.ok(["any", "maskable"].includes(icon.purpose), `${icon.src}: ${icon.purpose}`);
+  const srcs = m.icons.map((i) => i.src);
+  assert.equal(new Set(srcs).size, srcs.length, "one purpose per file");
   for (const icon of m.icons) {
     const png = readFileSync(publicPath(icon.src.slice(1)));
     const [w, h] = [png.readUInt32BE(16), png.readUInt32BE(20)];

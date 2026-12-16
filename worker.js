@@ -234,13 +234,14 @@ function withoutValidators(req) {
 }
 
 // --- hidden lore pages (easter eggs) ---
-function infoPage({ title, line, body, refs = "", status = 200, cache = "public, max-age=3600" }) {
+function infoPage({ title, line, body, refs = "", status = 200, cache = "public, max-age=3600" }, method) {
+  const page = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>${title} · colter.dev</title><link rel="icon" href="/favicon.ico" sizes="32x32"><link rel="stylesheet" href="/lore.css"></head><body><main><h1>${title}</h1><p class="line">${line}</p><p class="body">${body}</p>${refs}<a class="back" href="/">← back to colter.dev</a></main></body></html>`;
   return new Response(
-    `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>${title} · colter.dev</title><link rel="icon" href="/favicon.ico" sizes="any"><link rel="stylesheet" href="/lore.css"></head><body><main><h1>${title}</h1><p class="line">${line}</p><p class="body">${body}</p>${refs}<a class="back" href="/">← back to colter.dev</a></main></body></html>`,
+    method === "HEAD" ? null : page,
     { status, headers: pageHeaders(new Headers({ "content-type": "text/html;charset=utf-8", "cache-control": cache })) },
   );
 }
-function lorePage(kind) {
+function lorePage(kind, method) {
   const lore = {
     emily: {
       title: "emily",
@@ -255,23 +256,28 @@ function lorePage(kind) {
       refs: "",
     },
   }[kind];
-  return infoPage(lore);
+  return infoPage(lore, method);
 }
-// A mistyped page address gets a real 404 with a way home. Paths with a file extension (a missing
-// script or image) keep the bare asset 404.
-const notFoundPage = () => infoPage({ title: "404", line: "Nothing lives at this address.", body: "The page you asked for does not exist. The homepage does.", status: 404, cache: "public, max-age=60" });
-const wantsPage = (req, pathname) => (req.method === "GET" || req.method === "HEAD") && !/\.[^/]+$/.test(pathname);
+// A mistyped page address gets a real 404 with a way home. The rule: a GET or HEAD whose last path
+// segment has no dot (encoded dots count) is a page; anything else (a missing script or image) keeps
+// the bare asset 404.
+const isRead = (req) => req.method === "GET" || req.method === "HEAD";
+const notFoundPage = (method) => infoPage({ title: "404", line: "Nothing lives at this address.", body: "The page you asked for does not exist. The homepage does.", status: 404, cache: "public, max-age=60" }, method);
+const wantsPage = (req, pathname) => isRead(req) && !/\.[^/]+$/.test(pathname.replace(/%2e/gi, "."));
 
 export default {
   async fetch(req, env, ctx) {
     const t0 = Date.now();
     const url = new URL(req.url);
-    if (url.pathname === "/emily" || url.pathname === "/coco") return lorePage(url.pathname.slice(1));
-    const isHome = url.pathname === "/" || url.pathname === "/index.html";
+    if (url.pathname === "/emily" || url.pathname === "/coco") return lorePage(url.pathname.slice(1), req.method);
+    // only a read of the homepage is rendered; other methods pass straight through ASSETS
+    const isHome = (url.pathname === "/" || url.pathname === "/index.html") && isRead(req);
     // KV does not depend on the template: start both reads now so they overlap the ASSETS fetch.
     // readCache never rejects, so an early 503 below cannot leave an unhandled rejection behind.
-    const repoRead = isHome ? readCache(env, "repos", parseRepos) : null;
-    const healthRead = isHome ? readCache(env, "health", parseHealth) : null;
+    // Only "/" reads early: /index.html is normally redirected by ASSETS and would waste them.
+    const early = isHome && url.pathname === "/";
+    const repoRead = early ? readCache(env, "repos", parseRepos) : null;
+    const healthRead = early ? readCache(env, "health", parseHealth) : null;
     let res;
     try {
       // The homepage is rewritten below, so ask for the full page: a client's If-None-Match would
@@ -287,12 +293,12 @@ export default {
       res.headers.set("cache-control", "public, max-age=604800");
       return res;
     }
-    if (res.status === 404 && wantsPage(req, url.pathname)) return notFoundPage();
+    if (res.status === 404 && wantsPage(req, url.pathname)) return notFoundPage(req.method);
     const ct = res.headers.get("content-type") || "";
     if (!isHome || res.status !== 200 || !ct.includes("text/html")) return res;
 
     // a KV read error must never 500 the page, and must never trigger a synchronous GitHub rebuild
-    const cache = await repoRead;
+    const cache = await (repoRead || readCache(env, "repos", parseRepos));
     let repos = cache.value;
     if (!repos && cache.ok) {
       let raw = null;
@@ -304,7 +310,7 @@ export default {
     }
     // Health checks NEVER block the render: on a KV miss the badges stay neutral
     // ("checking…") for this request while both checks fill KV in the background.
-    const hc = await healthRead;
+    const hc = await (healthRead || readCache(env, "health", parseHealth));
     const health = hc.value;
     if (!health && hc.ok) ctx.waitUntil(runHealth(env, 600, "health:cold").catch(() => {}));
     // clone before consuming: the fallback path needs an unread body
