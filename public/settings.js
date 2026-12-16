@@ -17,7 +17,18 @@
     if (!animOverride) delete out.anim;
     try { localStorage.setItem(LS, JSON.stringify(out)); } catch { /* storage blocked: the setting still applies for this session */ }
   };
-  let state = { ...defaults, ...stored, anim: animOverride ? stored.anim : osAnim() };
+  // Saved values come from localStorage, so treat them as untrusted: anything off-type or out of the
+  // control's range falls back to (or is clamped to) a usable value instead of breaking init.
+  const num = (v, lo, hi, dflt) => (typeof v === "number" && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : dflt);
+  const sanitize = (s) => ({
+    theme: Object.hasOwn(THEME_NAME, s.theme) ? s.theme : defaults.theme,
+    star: typeof s.star === "string" && /^#[0-9a-f]{6}$/i.test(s.star) ? s.star : defaults.star,
+    cardAlpha: num(s.cardAlpha, 0.2, 1, defaults.cardAlpha),
+    scaleTitle: num(s.scaleTitle, 0.8, 1.6, defaults.scaleTitle),
+    scaleTagline: num(s.scaleTagline, 0.8, 1.6, defaults.scaleTagline),
+    scaleBody: num(s.scaleBody, 0.8, 1.6, defaults.scaleBody),
+  });
+  let state = { ...sanitize(stored), anim: animOverride ? stored.anim : osAnim() };
 
   const hexToRgb = (h) => {
     const m = /^#?([0-9a-f]{6})$/i.exec((h || "").trim());

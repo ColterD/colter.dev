@@ -40,7 +40,7 @@
   ];
   const cli = {
     help() {
-      return "colter.dev CLI — try: colter.projects · colter.emily(\"hi\") · colter.status() · colter.source()";
+      return "colter.dev CLI — try: colter.projects() · colter.emily(\"hi\") · colter.status() · colter.source()";
     },
     projects() {
       return PROJECTS.map(([n, d]) => `${n} — ${d}`).join("\n");

@@ -11,6 +11,8 @@ const esc = (s) => (s || "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&l
 // Replace with a function so `$&`, `$'` and `$$` in third-party text are never expanded.
 const swap = (html, re, text) => html.replace(re, () => text);
 function relTime(iso) {
+  // null or unparseable dates must not read as 1970 ("1,500 weeks ago")
+  if (!iso || !Number.isFinite(Date.parse(iso))) return "—";
   const s = (Date.now() - new Date(iso)) / 1000;
   for (const [sec, u] of [[604800, "w"], [86400, "d"], [3600, "h"], [60, "m"]]) if (s >= sec) return Math.floor(s / sec) + u + " ago";
   return "just now";
@@ -101,9 +103,19 @@ async function buildRepos(env, deadline) {
     .filter((r) => !EXCLUDE.has(r.name))
     .sort((a, b) => new Date(b.pushed_at) - new Date(a.pushed_at)) // re-rank: don't trust list order
     .slice(0, 3);
-  // featured (pinned) pushed dates come from the SAME page — no extra API calls
+  // featured (pinned) pushed dates come from the same page when they are on it...
   const featured = {};
   for (const r of all) if (FEATURED.includes(r.name)) featured[r.name] = r.pushed_at;
+  // ...and from one direct lookup each when 30 newer repos push them off it (cron only, never per request)
+  const owner = all.find((r) => r.owner && r.owner.login)?.owner.login;
+  for (const name of FEATURED) {
+    if (featured[name] || !owner) continue;
+    const repo = await gh(`/repos/${owner}/${name}`, token, deadline).catch((err) => {
+      if (err.status === 404) return null;   // renamed or deleted: the card just shows no date
+      throw err;
+    });
+    if (repo && repo.pushed_at) featured[name] = repo.pushed_at;
+  }
   const out = await Promise.all(top.map(async (r) => {
     const branch = r.default_branch || "main";
     // an empty repository answers 409 "Git Repository is empty.": show its card with no sha or build state
@@ -282,8 +294,9 @@ export default {
     try {
       let html = await res.text();
       if (repos) {
-        // keep the markers in the SERVED html too, so the injection contract survives
-        html = swap(html, /<!--BEGIN_RECENT-->[\s\S]*?<!--END_RECENT-->/, `<!--BEGIN_RECENT-->${renderCards(repos.recent)}<!--END_RECENT-->`);
+        // keep the markers in the SERVED html too, so the injection contract survives;
+        // an empty list keeps the template's "No recent activity." line
+        if (repos.recent.length) html = swap(html, /<!--BEGIN_RECENT-->[\s\S]*?<!--END_RECENT-->/, `<!--BEGIN_RECENT-->${renderCards(repos.recent)}<!--END_RECENT-->`);
         for (const name of FEATURED) {
           if (repos.featured[name]) html = swap(html, new RegExp(`<p class="card__updated" id="featured-${name}-updated">[^<]*<\\/p>`), `<p class="card__updated" id="featured-${name}-updated">updated ${relTime(repos.featured[name])}</p>`);
         }
