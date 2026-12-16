@@ -47,7 +47,7 @@ const stub = new Proxy(function () {}, {
 
 function loadStarfield({ coarse, width = 390, height = 700 }) {
   const timers = [];
-  let builds = 0;
+  let builds = 0, frames = 0, nebulaDraws = 0;
   const canvas = {
     getContext: () => stub,
     set width(_v) { builds += 1; },
@@ -55,13 +55,14 @@ function loadStarfield({ coarse, width = 390, height = 700 }) {
     height: 0,
   };
   const listeners = {};
+  const rootListeners = {};
   const win = {
     innerWidth: width,
     innerHeight: height,
     devicePixelRatio: 1,
     matchMedia: (q) => ({ matches: q.includes("pointer: coarse") ? coarse : false }),
     addEventListener: (type, fn) => { (listeners[type] ||= []).push(fn); },
-    requestAnimationFrame: () => 0,
+    requestAnimationFrame: () => { frames += 1; return 0; },
     cancelAnimationFrame: () => {},
     setTimeout: (fn) => { timers.push(fn); return timers.length; },
     clearTimeout: (id) => { timers[id - 1] = null; },
@@ -70,8 +71,9 @@ function loadStarfield({ coarse, width = 390, height = 700 }) {
     document: {
       hidden: false,
       getElementById: () => canvas,
-      createElement: () => ({ getContext: () => stub, width: 0, height: 0 }),
+      createElement: () => ({ getContext: () => { nebulaDraws += 1; return stub; }, width: 0, height: 0 }),
       addEventListener: () => {},
+      documentElement: { addEventListener: (type, fn) => { (rootListeners[type] ||= []).push(fn); } },
     },
   };
   win.window = win;
@@ -82,7 +84,7 @@ function loadStarfield({ coarse, width = 390, height = 700 }) {
     listeners.resize.forEach((fn) => fn());
     timers.splice(0).forEach((fn) => fn && fn());   // let the 150 ms debounce fire
   };
-  return { resize, builds: () => builds };
+  return { resize, builds: () => builds, frames: () => frames, nebulaDraws: () => nebulaDraws, api: win.starfield, listeners, rootListeners };
 }
 
 test("starfield: a touch address-bar resize (same width, small height change) keeps the sky", () => {
@@ -121,9 +123,10 @@ const fakeEl = () => ({
   querySelector: () => null, querySelectorAll: () => [],
 });
 
-function initSettings(saved) {
+function initSettings(saved, { reduced = false } = {}) {
   const props = {};
-  const root = { dataset: {}, classList: { toggle() {} }, style: { setProperty: (k, v) => { props[k] = v; } } };
+  const classes = {};
+  const root = { dataset: {}, classList: { toggle: (name, on) => { classes[name] = on; } }, style: { setProperty: (k, v) => { props[k] = v; } } };
   const els = {};
   const listeners = {};
   const doc = {
@@ -132,14 +135,14 @@ function initSettings(saved) {
     addEventListener: (type, fn) => { (listeners[type] ||= []).push(fn); },
   };
   const win = {
-    matchMedia: () => ({ matches: false }),
+    matchMedia: () => ({ matches: reduced }),
     document: doc,
     localStorage: { getItem: () => saved, setItem() {} },
   };
   win.window = win;
   vm.runInNewContext(read("settings.js"), win);
   listeners.DOMContentLoaded.forEach((fn) => fn());
-  return { props, root };
+  return { props, root, classes };
 }
 
 test("settings: a non-string accent colour does not break init", () => {
@@ -172,8 +175,10 @@ test("settings: storage holding a non-object does not break init", () => {
 });
 
 // --- command palette search ---------------------------------------------------------------------
-function paletteResults(query, recent = []) {
+function paletteRun(query, recent = [], { focused = true } = {}) {
   let made = [];
+  const attrs = {};
+  let open = false;
   const mk = () => ({
     children: [], className: "", textContent: "", dataset: {}, id: "",
     classList: { add() {}, remove() {}, toggle() {}, contains: () => false },
@@ -182,9 +187,11 @@ function paletteResults(query, recent = []) {
     append(...kids) { this.children.push(...kids); },
   });
   const input = Object.assign(mk(), { value: "" });
-  const list = Object.assign(mk(), { replaceChildren(...items) { made = items; }, querySelectorAll: () => [], querySelector: () => null });
+  const list = Object.assign(mk(), { classList: { add() {}, remove() {}, contains: () => false, toggle: (name, on) => { if (name === "open") open = on; } }, replaceChildren(...items) { made = items; }, querySelectorAll: () => [], querySelector: () => null });
   const listeners = {};
   input.addEventListener = (type, fn) => { listeners[type] = fn; };
+  input.setAttribute = (k, v) => { attrs[k] = v; };
+  input.removeAttribute = (k) => { delete attrs[k]; };
   input.closest = () => mk();
   const doc = {
     activeElement: null,
@@ -196,10 +203,12 @@ function paletteResults(query, recent = []) {
   const win = { document: doc, matchMedia: () => ({ matches: false }), open() {}, colterToast() {}, navigator: {}, location: {} };
   win.window = win;
   vm.runInNewContext(read("command.js"), win);
+  if (focused) doc.activeElement = input;
   input.value = query;
   listeners.input();
-  return made.map((li) => li.children[0].textContent);
+  return { made, attrs, open: () => open };
 }
+const paletteResults = (query, recent) => paletteRun(query, recent).made.map((li) => li.children[0].textContent);
 
 test("palette: a command is found by its group hint", () => {
   assert.deepEqual(paletteResults("settings"), ["Display & accessibility"]);
@@ -248,4 +257,92 @@ test("citation links sit far enough apart that their hit areas do not overlap", 
 test("the settings switch and sliders are at least 24px tall", () => {
   assert.match(rule(".switch"), /height:\s*24px/);
   assert.match(rule('.settings-slider input[type="range"]'), /height:\s*24px/);
+});
+
+// --- Antigravity review findings ------------------------------------------------------------------
+test("panel: the settings panel sits above its button instead of overlapping it", () => {
+  const bottom = (sel) => rule(sel).match(/bottom:\s*calc\(([^;]*)\);/)?.[1] ?? "";
+  // the button's own offset must be part of the panel's offset, plus the 44px button and a gap
+  assert.match(bottom(".settings-panel"), /clamp\(0\.9rem, 3vw, 1\.4rem\)\s*\+\s*44px/);
+});
+
+test("safe area: fixed controls, toast and page bottom clear the device inset", () => {
+  for (const sel of [".settings-btn, .cmd-btn", ".settings-panel", ".toast", ".hub"]) {
+    assert.match(rule(sel), /env\(safe-area-inset-bottom/, sel);
+  }
+});
+
+test("motion: an explicit Animations On is not overridden by the OS reduced-motion CSS", () => {
+  const block = CSS.match(/@media \(prefers-reduced-motion: reduce\) \{([\s\S]*?)\n\}/)[1];
+  assert.match(block, /:root:not\(\.anim-on\)/);
+  assert.doesNotMatch(block.replace(/:root:not\(\.anim-on\)[^{]*/g, ""), /\*\s*\{\s*transition/);
+});
+
+test("motion: Animations Off stops every transition and keyframe", () => {
+  assert.match(rule(".anim-off *, .anim-off *::before, .anim-off *::after"), /transition:\s*none !important[^}]*animation:\s*none !important/);
+});
+
+test("settings: the Animations choice is mirrored as anim-on/anim-off classes", () => {
+  assert.deepEqual(
+    (({ classes }) => [classes["anim-on"], classes["anim-off"]])(initSettings('{"anim":"on"}', { reduced: true })),
+    [true, false],
+    "saved On beats an OS reduced-motion preference",
+  );
+  assert.deepEqual(
+    (({ classes }) => [classes["anim-on"], classes["anim-off"]])(initSettings("{}", { reduced: true })),
+    [false, true],
+    "with nothing saved, the OS preference starts animations off",
+  );
+});
+
+test("markup: the Animations switch is announced as a switch", () => {
+  assert.match(read("index.html"), /<input[^>]*id="set-anim"[^>]*role="switch"/);
+});
+
+test("palette: every match is listed, not only the first six", () => {
+  const recent = ["r1", "r2", "r3", "r4", "r5", "r6", "r7"];
+  const labels = paletteResults("", recent);
+  assert.ok(labels.length > 6);
+  assert.ok(labels.includes("r7"));
+  assert.ok(paletteResults("r", recent).filter((l) => /^r\d$/.test(l)).length === 7);
+});
+
+test("palette: a search with no matches says so and drops aria-activedescendant", () => {
+  const { made, attrs, open } = paletteRun("zzzzqq");
+  assert.equal(made.length, 1);
+  assert.equal(made[0].className, "command__empty");
+  assert.equal(made[0].textContent, "No matching commands");
+  assert.equal(open(), true);
+  assert.ok(!("aria-activedescendant" in attrs));
+});
+
+test("palette: aria-activedescendant is absent when the list is closed, never an empty string", () => {
+  assert.ok(!("aria-activedescendant" in paletteRun("git", [], { focused: false }).attrs));
+  assert.equal(paletteRun("git").attrs["aria-activedescendant"], "cmd-opt-0");
+});
+
+test("starfield: re-applying the same enabled state does not restart the animation loop", () => {
+  const sky = loadStarfield({ coarse: false });
+  const before = sky.frames();
+  sky.api.setEnabled(true);
+  assert.equal(sky.frames(), before);
+  sky.api.setEnabled(false);
+  sky.api.setEnabled(true);
+  assert.ok(sky.frames() > before, "a real change still restarts it");
+});
+
+test("starfield: setting the current accent color does not redraw the nebula", () => {
+  const sky = loadStarfield({ coarse: false });
+  const before = sky.nebulaDraws();
+  sky.api.setColor("157, 123, 224");
+  assert.equal(sky.nebulaDraws(), before);
+  sky.api.setColor("136, 192, 208");
+  assert.equal(sky.nebulaDraws(), before + 1);
+});
+
+test("starfield: the pointer lets go when it leaves the page, the window loses focus, or it is a touch", () => {
+  const sky = loadStarfield({ coarse: false });
+  assert.ok(sky.rootListeners.pointerleave?.length, "pointerleave on the page");
+  assert.ok(sky.listeners.blur?.length, "blur on the window");
+  assert.doesNotThrow(() => sky.listeners.pointermove.forEach((fn) => fn({ pointerType: "touch", clientX: 5, clientY: 5 })));
 });

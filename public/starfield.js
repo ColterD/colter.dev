@@ -388,7 +388,14 @@
     resizeTimer = setTimeout(() => { if (isToolbarResize()) return; build(); render(); }, 150);
   });
   document.addEventListener("visibilitychange", () => { if (!enabled) return; if (document.hidden) stop(); else start(); });
-  window.addEventListener("pointermove", (e) => { mouse.x = e.clientX; mouse.y = e.clientY; mouse.active = true; }, { passive: true });
+  // Only a hovering pointer drives parallax and constellations. A touch has no hover, so it must not leave
+  // the cursor "active" for the rest of the visit, and a pointer that leaves the page or window lets go.
+  window.addEventListener("pointermove", (e) => {
+    if (e.pointerType === "touch") { mouse.active = false; return; }
+    mouse.x = e.clientX; mouse.y = e.clientY; mouse.active = true;
+  }, { passive: true });
+  document.documentElement.addEventListener("pointerleave", () => { mouse.active = false; });
+  window.addEventListener("blur", () => { mouse.active = false; });
 
   build();
   render();
@@ -396,11 +403,13 @@
   // public API for settings.js + eastereggs.js
   window.starfield = {
     setEnabled(on) {
+      if (!!on === enabled) return;   // settings re-apply on every control change; only a real switch restarts the loop
       enabled = !!on;
       if (!enabled) { burstTimers.forEach(clearTimeout); burstTimers = []; }
       render();
     },
     setColor(rgb) {
+      if (rgb === accentRGB) return;   // same color: no feature rebuild, no repaint
       accentRGB = rgb;
       for (const f of FEATURES) f.color && f.color();
       if (!enabled) paintStatic();

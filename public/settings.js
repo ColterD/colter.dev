@@ -42,6 +42,7 @@
     root.dataset.theme = state.theme;
     const animOn = state.anim === "on";
     root.classList.toggle("anim-off", !animOn);
+    root.classList.toggle("anim-on", animOn);   // an explicit On beats the OS reduced-motion CSS
     if (window.starfield) window.starfield.setEnabled(animOn);
     const starRgb = hexToRgb(state.star) || "157, 123, 224";
     root.style.setProperty("--star-rgb", starRgb);

@@ -29,7 +29,7 @@
     { label: "Display & accessibility", hint: "settings", run: openSettings },
   ];
   // also index the SSR'd recent-repo cards
-  const motionOff = () => document.documentElement.classList.contains("anim-off") || window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const motionOff = () => { const c = document.documentElement.classList; return c.contains("anim-off") || (!c.contains("anim-on") && window.matchMedia("(prefers-reduced-motion: reduce)").matches); };
   const scrollToCard = (title) => title?.closest(".card")?.scrollIntoView({ behavior: motionOff() ? "auto" : "smooth", block: "center" });
   function recentRepos() {
     const out = [];
@@ -49,7 +49,7 @@
 
   function fuzzy(q, cmds) {
     q = q.trim().toLowerCase();
-    if (!q) return cmds.slice(0, 6);
+    if (!q) return cmds;
     return cmds.map((c) => {
       const l = c.label.toLowerCase(); let score = -1;
       if (l.startsWith(q)) score = 100 - l.length;
@@ -57,13 +57,14 @@
       else if ((c.hint || "").toLowerCase().includes(q)) score = 10;  // "settings", "service", "social" find their group
       else { let i = 0; for (const ch of l) { if (ch === q[i]) i++; if (i === q.length) break; } if (i === q.length) score = 20; }
       return { c, score };
-    }).filter((x) => x.score >= 0).sort((a, b) => b.score - a.score).slice(0, 6).map((x) => x.c);
+    }).filter((x) => x.score >= 0).sort((a, b) => b.score - a.score).map((x) => x.c);
   }
 
   function render(q) {
     matches = fuzzy(q, allCmds());
     active = 0;
-    list.replaceChildren(...matches.map((c, i) => {
+    const noMatch = !matches.length && q.trim() !== "";
+    const items = matches.map((c, i) => {
       const li = document.createElement("li");
       li.className = "command__opt" + (i === 0 ? " active" : "");
       li.setAttribute("role", "option");
@@ -74,13 +75,21 @@
       const hint = document.createElement("span"); hint.className = "hint"; hint.textContent = c.hint || "";
       li.append(label, hint);
       return li;
-    }));
+    });
+    if (noMatch) {
+      const li = document.createElement("li");
+      li.className = "command__empty"; li.setAttribute("role", "presentation"); li.textContent = "No matching commands";
+      items.push(li);
+    }
+    list.replaceChildren(...items);
     // Only open the dropdown when the input actually has focus (click/tab/Cmd+K) —
     // never on page load, even though default matches are pre-populated.
-    const open = matches.length > 0 && document.activeElement === input;
+    const focused = document.activeElement === input;
+    const open = (matches.length > 0 || noMatch) && focused;
     list.classList.toggle("open", open);
     input.setAttribute("aria-expanded", open ? "true" : "false");
-    input.setAttribute("aria-activedescendant", open ? "cmd-opt-0" : "");
+    if (open && matches.length) input.setAttribute("aria-activedescendant", "cmd-opt-0");
+    else input.removeAttribute("aria-activedescendant");   // an empty value is not a valid id reference
   }
   function setActive(i) {
     if (!matches.length) return;
@@ -102,7 +111,7 @@
     else if (e.key === "Enter") { e.preventDefault(); runActive(); }
   });
   list.addEventListener("click", (e) => { const opt = e.target.closest(".command__opt"); if (opt) { active = +opt.dataset.i; runActive(); } });
-  list.addEventListener("mousemove", (e) => { const opt = e.target.closest(".command__opt"); if (opt) setActive(+opt.dataset.i); });
+  list.addEventListener("mousemove", (e) => { const opt = e.target.closest(".command__opt"); if (opt && +opt.dataset.i !== active) setActive(+opt.dataset.i); });
 
   // The palette is an overlay, hidden by default: Cmd/Ctrl+K toggles it.
   // (Deliberately not wired into the settings panel — that's for a11y controls;
