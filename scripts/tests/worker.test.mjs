@@ -474,6 +474,7 @@ test("HEAD gets the page's status and headers without a body", async () => {
 
 test("an encoded dot counts as a file extension", async () => {
   const res = await worker.fetch(new Request("https://colter.dev/missing%2Ejs"), env({ assets: notFoundAssets }), ctx());
+  assert.equal(res.status, 404);
   assert.equal(await res.text(), "");
 });
 
