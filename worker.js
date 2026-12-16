@@ -109,7 +109,7 @@ async function buildRepos(env) {
 
 // --- service uptime (self-checks from the edge; llm /v1 is Access-bypassed) ---
 const CHECKS = {
-  llm: "https://llm.colter.dev/v1/models",
+  llm: "https://llm.colter.dev/v1",
   cp: "https://colter.plus/",
 };
 const CHECK_TIMEOUT_MS = 8000;
@@ -121,7 +121,7 @@ async function checkUrl(url) {
   try {
     const r = await fetch(url, { signal: ctrl.signal, headers: { "User-Agent": "colter.dev status" } });
     r.body?.cancel(); // only the status matters; release the connection
-    // any answer below 500 means the service is reachable (llm /v1/models answers 401 without a key)
+    // any answer below 500 means the service is reachable (llm /v1 answers 401 without a key)
     return { ok: r.status < 500, ms: Date.now() - t0, ts: Date.now() };
   } catch {
     return { ok: false, ms: 0, ts: Date.now() };
