@@ -193,13 +193,23 @@ async function readCache(env, key, parse) {
     return { value: null, ok: false };
   }
 }
+// The cron refreshes health every 10 minutes and the snapshot lives 2 hours, so a stopped cron would
+// otherwise keep showing an old "up" or "down". Past three missed runs the row says "stale" instead.
+const STALE_MS = 30 * 60e3;
+const isStale = (s) => !s || !Number.isFinite(s.ts) || Date.now() - s.ts > STALE_MS;
 function statusBadge(s) {
   if (!s) return '<i class="dot" style="background:var(--text-faint)"></i>checking…';
+  if (isStale(s)) return '<i class="dot" style="background:var(--warn)"></i>stale';
   const dot = `<i class="dot" style="background:${s.ok ? "var(--ok)" : "var(--bad)"}"></i>`;
   return `${dot}${s.ok ? "up" : "down"}`;
 }
 function serviceStatus(id, name, s) {
-  return `<span class="row__status" id="${id}" title="${name} health, checked from the edge${s ? " · " + s.ms + "ms" : ""}">${statusBadge(s)}</span>`;
+  let note = "";
+  if (s && isStale(s)) {
+    const age = Number.isFinite(s.ts) ? relTime(new Date(s.ts).toISOString()) : "at an unknown time";
+    note = ` · last checked ${age} (${s.ok ? "up" : "down"}); the refresh may have stopped`;
+  } else if (s) note = " · " + s.ms + "ms";
+  return `<span class="row__status" id="${id}" title="${name} health, checked from the edge${note}">${statusBadge(s)}</span>`;
 }
 
 // --- response headers ---

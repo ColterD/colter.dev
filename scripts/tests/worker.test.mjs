@@ -14,7 +14,7 @@ const PAGE = [
   '<span id="edge-colo">the edge</span><span id="edge-ms">—</span>',
   '<a id="deploy-sha" href="#">—</a></main><tail>',
 ].join("");
-const UP = { ok: true, ms: 12, ts: 1 };
+const UP = { ok: true, ms: 12, ts: Date.now() };
 
 // repos: a raw string; health: an object. Both seed the canonical (cron-owned) keys.
 // Writes land in `kv` (key -> value) and `kv.ttl` (key -> expirationTtl). seed: extra raw keys to read.
@@ -54,7 +54,7 @@ test("repo text with $-replacement patterns is inserted literally", async () => 
 test("SSR fills every slot the page exposes", async () => {
   const pushed = new Date(Date.now() - 3 * 3600e3).toISOString();
   const repos = JSON.stringify({ recent: [], featured: { emily: pushed, coco: pushed } });
-  const html = await render(env({ repos, health: { llm: UP, cp: { ok: false, ms: 0, ts: 1 } } }));
+  const html = await render(env({ repos, health: { llm: UP, cp: { ok: false, ms: 0, ts: Date.now() } } }));
   assert.match(html, /id="featured-emily-updated">updated 3h ago</);
   assert.match(html, /id="featured-coco-updated">updated 3h ago</);
   assert.match(html, /id="omniroute-status"[^>]*>.*up<\/span>/);
@@ -347,4 +347,32 @@ test("a failing featured lookup keeps the previous cache", async () => {
   };
   await withFetch(fake, async () => { await worker.scheduled({}, { ...env({ kv }), GITHUB_TOKEN: "t" }, c); await Promise.all(c.jobs); });
   assert.equal(kv.repos, undefined);
+});
+
+// --- stale health snapshot ---------------------------------------------------------------------
+const emptyRepos = JSON.stringify({ recent: [], featured: {} });
+const minutesAgo = (m) => Date.now() - m * 60e3;
+
+test("a fresh health snapshot shows up/down with its latency", async () => {
+  const html = await render(env({ repos: emptyRepos, health: { llm: { ok: true, ms: 12, ts: minutesAgo(5) }, cp: UP } }));
+  assert.match(html, /id="omniroute-status"[^>]*>.*up<\/span>/);
+  assert.match(html, /id="omniroute-status" title="[^"]*· 12ms"/);
+});
+
+test("a snapshot older than three cron runs reads stale, with its age and last state in the tooltip", async () => {
+  const html = await render(env({ repos: emptyRepos, health: { llm: { ok: true, ms: 12, ts: minutesAgo(125) }, cp: UP } }));
+  assert.match(html, /id="omniroute-status"[^>]*>.*stale<\/span>/);
+  assert.match(html, /id="omniroute-status" title="[^"]*last checked 2h ago \(up\)/);
+  assert.match(html, /id="colterplus-status"[^>]*>.*up<\/span>/, "the other service stays fresh");
+});
+
+test("a stale snapshot never claims up or down", async () => {
+  const html = await render(env({ repos: emptyRepos, health: { llm: { ok: false, ms: 0, ts: minutesAgo(90) }, cp: UP } }));
+  const row = html.match(/<span class="row__status" id="omniroute-status"[\s\S]*?<\/span>/)[0];
+  assert.doesNotMatch(row.replace(/title="[^"]*"/, ""), /\b(up|down)\b/);
+});
+
+test("a snapshot with no check time is stale, not trusted", async () => {
+  const html = await render(env({ repos: emptyRepos, health: { llm: { ok: true, ms: 12 }, cp: UP } }));
+  assert.match(html, /id="omniroute-status"[^>]*>.*stale<\/span>/);
 });
