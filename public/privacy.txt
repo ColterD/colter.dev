@@ -1,6 +1,8 @@
 colter.dev — privacy
 =====================
-This site sets no cookies and runs no third-party analytics or tracking scripts.
+This site sets no cookies and builds no visitor profiles. It uses Cloudflare Web Analytics,
+which Cloudflare injects at the edge, for aggregate page-view counts: it is cookieless and does
+not fingerprint or track visitors across sites.
 
 It is a static Cloudflare Worker. The only data logged is what Cloudflare's edge
 records in the normal course of serving the request (standard CDN/edge logs) —

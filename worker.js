@@ -39,28 +39,31 @@ function renderCards(repos) {
   }).join("");
 }
 
-async function gh(path, token) {
+async function gh(path, token, deadline) {
+  // each call is capped at 8s; `deadline` (optional) caps a whole batch so a slow GitHub cannot stack timeouts
+  const signal = deadline ? AbortSignal.any([AbortSignal.timeout(8000), deadline]) : AbortSignal.timeout(8000);
   const r = await fetch("https://api.github.com" + path, {
     headers: { Authorization: "Bearer " + token, "User-Agent": "colter.dev", Accept: "application/vnd.github+json" },
-    signal: AbortSignal.timeout(8000), // a slow GitHub must not hang the page render
+    signal,
   });
   if (!r.ok) {
     const err = new Error("GH " + r.status + " " + path);
     err.status = r.status;
+    err.apiMessage = (await r.json().catch(() => null))?.message || "";
     // A 403 is "no access" only when GitHub says so. Rate limits (primary and secondary) also answer
     // 403, sometimes with no rate-limit headers, so every other 403 stays an error.
-    if (r.status === 403) err.noAccess = /not accessible|permission/i.test((await r.json().catch(() => null))?.message || "");
+    err.noAccess = r.status === 403 && /not accessible|permission/i.test(err.apiMessage);
     throw err;
   }
   return r.json();
 }
 // Every check run for a commit (GitHub pages them 30 at a time by default; read 100 per page, at
 // most 5 pages). Returns null when the cap leaves runs unread: a partial list could hide a failure.
-async function checkRuns(fullName, sha, token) {
+async function checkRuns(fullName, sha, token, deadline) {
   const runs = [];
   let total = 0;
   for (let page = 1; page <= 5; page++) {
-    const r = await gh(`/repos/${fullName}/commits/${sha}/check-runs?per_page=100&page=${page}`, token);
+    const r = await gh(`/repos/${fullName}/commits/${sha}/check-runs?per_page=100&page=${page}`, token, deadline);
     const got = r.check_runs || [];
     runs.push(...got);
     total = r.total_count || 0;
@@ -70,12 +73,12 @@ async function checkRuns(fullName, sha, token) {
 }
 // Build state for one commit. The combined /status endpoint only knows legacy commit statuses
 // and answers "pending" when there are none (Actions-only repos), so fall back to check runs.
-async function buildState(fullName, sha, token) {
-  const st = await gh(`/repos/${fullName}/commits/${sha}/status`, token);
+async function buildState(fullName, sha, token, deadline) {
+  const st = await gh(`/repos/${fullName}/commits/${sha}/status`, token, deadline);
   if (st && st.total_count) return st.state || null;
   let runs;
   try {
-    runs = await checkRuns(fullName, sha, token);
+    runs = await checkRuns(fullName, sha, token, deadline);
   } catch (err) {
     // No access to check runs on this repo: show no dot. Anything else (rate limit, 5xx, timeout)
     // must fail the whole batch so the cron keeps the previous cache instead of overwriting it.
@@ -86,13 +89,13 @@ async function buildState(fullName, sha, token) {
   if (runs.some((c) => c.status !== "completed")) return "pending";
   return runs.every((c) => ["success", "neutral", "skipped"].includes(c.conclusion)) ? "success" : "failure";
 }
-async function buildRepos(env) {
+async function buildRepos(env, deadline) {
   const token = env.GITHUB_TOKEN;
   if (!token) return null;
   // sort=pushed ranks by pushed_at (actual code changes). sort=updated ranks by updated_at,
   // which GitHub does NOT keep in sync with pushes (e.g. screenarr: pushed recently, updated_at
   // stuck weeks earlier) — that produced a stale-looking "Most Recently Updated" list.
-  const all = await gh("/user/repos?sort=pushed&per_page=30&affiliation=owner", token);
+  const all = await gh("/user/repos?sort=pushed&per_page=30&affiliation=owner", token, deadline);
   if (!Array.isArray(all)) return null;
   const top = all
     .filter((r) => !EXCLUDE.has(r.name))
@@ -103,9 +106,13 @@ async function buildRepos(env) {
   for (const r of all) if (FEATURED.includes(r.name)) featured[r.name] = r.pushed_at;
   const out = await Promise.all(top.map(async (r) => {
     const branch = r.default_branch || "main";
-    const commit = await gh(`/repos/${r.full_name}/commits/${encodeURIComponent(branch)}`, token);
+    // an empty repository answers 409 "Git Repository is empty.": show its card with no sha or build state
+    const commit = await gh(`/repos/${r.full_name}/commits/${encodeURIComponent(branch)}`, token, deadline).catch((err) => {
+      if (err.status === 409 && /empty/i.test(err.apiMessage)) return null;
+      throw err;
+    });
     const sha = commit && commit.sha ? commit.sha : "";
-    const state = sha ? await buildState(r.full_name, sha, token) : null;
+    const state = sha ? await buildState(r.full_name, sha, token, deadline) : null;
     return { name: r.name, full: r.full_name, private: !!r.private, url: r.html_url, description: r.description, pushed: r.pushed_at, sha: sha.slice(0, 7), state };
   }));
   return JSON.stringify({ recent: out, featured });
@@ -133,11 +140,46 @@ async function checkUrl(url) {
     clearTimeout(timer);
   }
 }
-async function runHealth(env, ttl = 600) {
+async function runHealth(env, ttl = 600, key = "health") {
   const [llm, cp] = await Promise.all([checkUrl(CHECKS.llm), checkUrl(CHECKS.cp)]);
   const health = { llm, cp };
-  await env.REPOS.put("health", JSON.stringify(health), { expirationTtl: ttl });
+  await env.REPOS.put(key, JSON.stringify(health), { expirationTtl: ttl });
   return health;
+}
+
+// --- KV cache ---
+// The cron owns the canonical "repos" and "health" keys. A request that finds them missing fills the
+// "<key>:cold" fallback instead, so a slow request can never overwrite a newer cron snapshot.
+function parseRepos(raw) {
+  try {
+    const d = JSON.parse(raw);
+    const data = Array.isArray(d) ? { recent: d } : d; // the old cache format was a bare array
+    if (!data || !Array.isArray(data.recent) || !data.recent.every((r) => r && typeof r.name === "string")) return null;
+    return { recent: data.recent, featured: data.featured && typeof data.featured === "object" ? data.featured : {} };
+  } catch {
+    return null;
+  }
+}
+function parseHealth(raw) {
+  try {
+    const h = JSON.parse(raw);
+    return h && typeof h === "object" ? h : null;
+  } catch {
+    return null;
+  }
+}
+// ok:false means KV itself failed (not an empty or unusable key): callers must not start a rebuild.
+async function readCache(env, key, parse) {
+  try {
+    for (const k of [key, key + ":cold"]) {
+      const raw = await env.REPOS.get(k);
+      const value = raw == null ? null : parse(raw);
+      if (value) return { value, ok: true };
+    }
+    return { value: null, ok: true };
+  } catch {
+    return { value: null, ok: false };
+  }
 }
 function statusBadge(s) {
   if (!s) return '<i class="dot" style="background:var(--text-faint)"></i>checking…';
@@ -159,6 +201,13 @@ function pageHeaders(headers) {
   headers.set("Content-Security-Policy", CSP);
   headers.set("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=(), usb=(), serial=()");
   return headers;
+}
+
+function withoutValidators(req) {
+  const headers = new Headers(req.headers);
+  headers.delete("If-None-Match");
+  headers.delete("If-Modified-Since");
+  return new Request(req, { headers });
 }
 
 // --- hidden lore pages (easter eggs) ---
@@ -193,38 +242,43 @@ export default {
     const t0 = Date.now();
     const url = new URL(req.url);
     if (url.pathname === "/emily" || url.pathname === "/coco") return lorePage(url.pathname.slice(1));
-    const res = await env.ASSETS.fetch(req);
+    const isHome = url.pathname === "/" || url.pathname === "/index.html";
+    let res;
+    try {
+      // The homepage is rewritten below, so ask for the full page: a client's If-None-Match would
+      // otherwise get a 304 for the template while the rendered content has changed.
+      res = await env.ASSETS.fetch(isHome ? withoutValidators(req) : req);
+    } catch {
+      return new Response("Service temporarily unavailable", { status: 503, headers: { "content-type": "text/plain;charset=utf-8", "cache-control": "no-store" } });
+    }
     const ct = res.headers.get("content-type") || "";
-    const isHTML = (url.pathname === "/" || url.pathname === "/index.html") && ct.includes("text/html");
-    if (!isHTML) return res;
+    if (!isHome || res.status !== 200 || !ct.includes("text/html")) return res;
 
-    let raw = null;
-    try { raw = await env.REPOS.get("repos"); } catch { raw = null; } // a KV read error must never 500 the page
-    if (!raw) {
-      try { raw = await buildRepos(env); } catch { raw = null; }
+    // a KV read error must never 500 the page, and must never trigger a synchronous GitHub rebuild
+    const cache = await readCache(env, "repos", parseRepos);
+    let repos = cache.value;
+    if (!repos && cache.ok) {
+      let raw = null;
+      try { raw = await buildRepos(env, AbortSignal.timeout(10000)); } catch { raw = null; } // one shared deadline for the whole build
+      repos = raw ? parseRepos(raw) : null;
       // waitUntil: a floating put() can be cancelled once the response returns,
       // leaving the cache unfilled → every request re-fetches the GitHub API.
-      if (raw) ctx.waitUntil(env.REPOS.put("repos", raw, { expirationTtl: 600 }).catch(() => {}));
+      if (repos) ctx.waitUntil(env.REPOS.put("repos:cold", raw, { expirationTtl: 600 }).catch(() => {}));
     }
     // Health checks NEVER block the render: on a KV miss the badges stay neutral
     // ("checking…") for this request while both checks fill KV in the background.
-    let health = null;
-    try { health = await env.REPOS.get("health", { type: "json" }); } catch { health = null; }
-    if (!health) ctx.waitUntil(runHealth(env).catch(() => {}));
+    const hc = await readCache(env, "health", parseHealth);
+    const health = hc.value;
+    if (!health && hc.ok) ctx.waitUntil(runHealth(env, 600, "health:cold").catch(() => {}));
     // clone before consuming: the fallback path needs an unread body
     const fallback = res.clone();
     try {
       let html = await res.text();
-      if (raw) {
-        const { recent, featured } = JSON.parse(raw);
-        if (Array.isArray(recent)) {
-          // keep the markers in the SERVED html too, so the injection contract survives
-          html = swap(html, /<!--BEGIN_RECENT-->[\s\S]*?<!--END_RECENT-->/, `<!--BEGIN_RECENT-->${renderCards(recent)}<!--END_RECENT-->`);
-        }
-        if (featured) {
-          for (const name of FEATURED) {
-            if (featured[name]) html = swap(html, new RegExp(`<p class="card__updated" id="featured-${name}-updated">[^<]*<\\/p>`), `<p class="card__updated" id="featured-${name}-updated">updated ${relTime(featured[name])}</p>`);
-          }
+      if (repos) {
+        // keep the markers in the SERVED html too, so the injection contract survives
+        html = swap(html, /<!--BEGIN_RECENT-->[\s\S]*?<!--END_RECENT-->/, `<!--BEGIN_RECENT-->${renderCards(repos.recent)}<!--END_RECENT-->`);
+        for (const name of FEATURED) {
+          if (repos.featured[name]) html = swap(html, new RegExp(`<p class="card__updated" id="featured-${name}-updated">[^<]*<\\/p>`), `<p class="card__updated" id="featured-${name}-updated">updated ${relTime(repos.featured[name])}</p>`);
         }
       }
       const colo = (req.cf && req.cf.colo) ? req.cf.colo : null;
@@ -238,6 +292,8 @@ export default {
       html = swap(html, /<span class="row__status" id="omniroute-status"[^>]*>[\s\S]*?<\/span>/, serviceStatus("omniroute-status", "OmniRoute", health && health.llm));
       html = swap(html, /<span class="row__status" id="colterplus-status"[^>]*>[\s\S]*?<\/span>/, serviceStatus("colterplus-status", "Colter+", health && health.cp));
       const headers = new Headers(res.headers);
+      // these described the static template, not the rendered page
+      for (const h of ["ETag", "Last-Modified", "Content-Length"]) headers.delete(h);
       headers.set("Cache-Control", "public, max-age=60");
       return new Response(html, { status: res.status, statusText: res.statusText, headers: pageHeaders(headers) });
     } catch {
