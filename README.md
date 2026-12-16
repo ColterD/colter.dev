@@ -51,7 +51,7 @@ cp .dev.vars.example .dev.vars    # add a GitHub token (see the file for least-p
 npx wrangler dev
 ```
 
-The tracker only needs a **fine-grained PAT, read-only** (Metadata + Contents + Commit statuses + Checks; without Checks, Actions-only repos show no build dot), scoped to the repos you want listed — never a classic full-`repo` token.
+The tracker only needs a **fine-grained PAT, read-only** (Metadata + Contents + Commit statuses), scoped to the repos you want listed — never a classic full-`repo` token. Build dots for Actions-only repos come from check runs, which fine-grained PATs cannot read on private repos (GitHub App tokens only); public repos work without extra permissions.
 
 ## Tests
 

@@ -217,6 +217,7 @@ body {
 .cite { font-size: 0.7em; vertical-align: super; margin-left: 0.1em; }
 .cite a { position: relative; color: var(--accent); text-decoration: none; margin-left: 0.6em; }
 .cite a::after, .refs a::after, .edge-link::after { content: ""; position: absolute; inset: -9px -8px; }
+.cite a::after { inset: -9px -3px; } /* citations sit ~6px apart: grow upward/downward, barely sideways, so hit areas never overlap */
 .cite a:hover { text-decoration: underline; }
 .recent-empty { font-size: calc(0.78rem * var(--scale-body)); color: var(--text-faint); margin: 0.5rem 0 0; }
 

@@ -1,7 +1,6 @@
-// colter.dev — page bootstrap: year, entrance animation, owner-local clock, console greeting.
+// colter.dev — page bootstrap: year, owner-local clock, console greeting (the entrance reveal is in boot.js).
 window.addEventListener("DOMContentLoaded", () => {
   document.getElementById("year").textContent = new Date().getFullYear();
-  requestAnimationFrame(() => document.querySelector(".hub").classList.add("is-in"));
   // owner-local time (US Central), ticking every 30s
   const timeEl = document.getElementById("owner-time");
   if (timeEl) {

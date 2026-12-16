@@ -25,7 +25,8 @@
     { label: "Display & accessibility", hint: "settings", run: openSettings },
   ];
   // also index the SSR'd recent-repo cards
-  const scrollToCard = (title) => title?.closest(".card")?.scrollIntoView({ behavior: "smooth", block: "center" });
+  const motionOff = () => document.documentElement.classList.contains("anim-off") || window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const scrollToCard = (title) => title?.closest(".card")?.scrollIntoView({ behavior: motionOff() ? "auto" : "smooth", block: "center" });
   function recentRepos() {
     const out = [];
     document.querySelectorAll("#repo-cards .card__title").forEach((t) => {
