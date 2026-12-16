@@ -2,14 +2,14 @@
 // Cron (~10 min) fetches the owner's 3 most-recently-pushed repos (excl. featured) via GitHub
 // PAT, caches build-status/commit/updated in KV; the fetch handler SSRs them into index.html
 // (under BEGIN_RECENT/END_RECENT) and stamps the Cloudflare edge colo. Static fallback if cold.
-const EXCLUDE = new Set(["colter.dev", "emily", "coco"]); // this site + the pinned (Featured) repos
-const FEATURED = ["emily", "coco"];                        // pinned cards; their pushed_at feeds "updated X ago"
+const FEATURED = ["emily", "coco"];                              // pinned cards; their pushed_at feeds "updated X ago"
+const EXCLUDE = new Set(["colter.dev", ...FEATURED]);            // this site + the pinned (Featured) repos
 
-const ICONS = {
-  repo: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4v16a1 1 0 0 0 1 1h15a1 1 0 0 0 1-1V7l-3-3H5a1 1 0 0 0-1 1Z"/><path d="M8 8h8 M8 12h8 M8 16h5"/></svg>',
-};
+const REPO_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4v16a1 1 0 0 0 1 1h15a1 1 0 0 0 1-1V7l-3-3H5a1 1 0 0 0-1 1Z"/><path d="M8 8h8 M8 12h8 M8 16h5"/></svg>';
 
 const esc = (s) => (s || "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+// Replace with a function so `$&`, `$'` and `$$` in third-party text are never expanded.
+const swap = (html, re, text) => html.replace(re, () => text);
 function relTime(iso) {
   const s = (Date.now() - new Date(iso)) / 1000;
   for (const [sec, u] of [[604800, "w"], [86400, "d"], [3600, "h"], [60, "m"]]) if (s >= sec) return Math.floor(s / sec) + u + " ago";
@@ -28,7 +28,7 @@ function renderCards(repos) {
       : `<a class="badge badge-link" href="${esc(r.url)}" target="_blank" rel="noopener">repo ↗</a>`;
     return `<article class="card${r.private ? " is-private" : ""}">
       <div class="card__head">
-        <span class="card__icon" aria-hidden="true">${ICONS.repo}</span>
+        <span class="card__icon" aria-hidden="true">${REPO_ICON}</span>
         <span class="card__title">${esc(r.name)}</span>
         <span class="card__meta" title="build: ${esc(stateLabel)}"><i class="dot" style="background:${stateColor(r.state)}"></i><code>${esc(r.sha || "—")}</code></span>
         ${badge}
@@ -42,9 +42,45 @@ function renderCards(repos) {
 async function gh(path, token) {
   const r = await fetch("https://api.github.com" + path, {
     headers: { Authorization: "Bearer " + token, "User-Agent": "colter.dev", Accept: "application/vnd.github+json" },
+    signal: AbortSignal.timeout(8000), // a slow GitHub must not hang the page render
   });
-  if (!r.ok) throw new Error("GH " + r.status + " " + path);
+  if (!r.ok) {
+    const err = new Error("GH " + r.status + " " + path);
+    err.status = r.status;
+    // 429, or a 403 that carries rate-limit headers, means the shared token is throttled (not "no permission")
+    err.rateLimited = r.status === 429 || (r.status === 403 && (r.headers.get("x-ratelimit-remaining") === "0" || r.headers.has("retry-after")));
+    throw err;
+  }
   return r.json();
+}
+// Every check run for a commit (GitHub pages them 30 at a time by default; capped at 5 x 100).
+async function checkRuns(fullName, sha, token) {
+  const runs = [];
+  for (let page = 1; page <= 5; page++) {
+    const r = await gh(`/repos/${fullName}/commits/${sha}/check-runs?per_page=100&page=${page}`, token);
+    const got = r.check_runs || [];
+    runs.push(...got);
+    if (!got.length || runs.length >= (r.total_count || 0)) break;
+  }
+  return runs;
+}
+// Build state for one commit. The combined /status endpoint only knows legacy commit statuses
+// and answers "pending" when there are none (Actions-only repos), so fall back to check runs.
+async function buildState(fullName, sha, token) {
+  const st = await gh(`/repos/${fullName}/commits/${sha}/status`, token);
+  if (st && st.total_count) return st.state || null;
+  let runs;
+  try {
+    runs = await checkRuns(fullName, sha, token);
+  } catch (err) {
+    // No access to check runs on this repo: show no dot. Anything else (rate limit, 5xx, timeout)
+    // must fail the whole batch so the cron keeps the previous cache instead of overwriting it.
+    if (err.status === 404 || (err.status === 403 && !err.rateLimited)) return null;
+    throw err;
+  }
+  if (!runs.length) return null;
+  if (runs.some((c) => c.status !== "completed")) return "pending";
+  return runs.every((c) => ["success", "neutral", "skipped"].includes(c.conclusion)) ? "success" : "failure";
 }
 async function buildRepos(env) {
   const token = env.GITHUB_TOKEN;
@@ -61,15 +97,13 @@ async function buildRepos(env) {
   // featured (pinned) pushed dates come from the SAME page — no extra API calls
   const featured = {};
   for (const r of all) if (FEATURED.includes(r.name)) featured[r.name] = r.pushed_at;
-  const out = [];
-  for (const r of top) {
+  const out = await Promise.all(top.map(async (r) => {
     const branch = r.default_branch || "main";
     const commit = await gh(`/repos/${r.full_name}/commits/${encodeURIComponent(branch)}`, token);
-    const sha = (commit && commit.sha) ? commit.sha.slice(0, 7) : "";
-    let state = null;
-    if (commit && commit.sha) state = (await gh(`/repos/${r.full_name}/commits/${commit.sha}/status`, token))?.state || null;
-    out.push({ name: r.name, full: r.full_name, private: !!r.private, url: r.html_url, description: r.description, pushed: r.pushed_at, sha, state });
-  }
+    const sha = commit && commit.sha ? commit.sha : "";
+    const state = sha ? await buildState(r.full_name, sha, token) : null;
+    return { name: r.name, full: r.full_name, private: !!r.private, url: r.html_url, description: r.description, pushed: r.pushed_at, sha: sha.slice(0, 7), state };
+  }));
   return JSON.stringify({ recent: out, featured });
 }
 
@@ -86,23 +120,41 @@ async function checkUrl(url) {
   const timer = setTimeout(() => ctrl.abort(), CHECK_TIMEOUT_MS);
   try {
     const r = await fetch(url, { signal: ctrl.signal, headers: { "User-Agent": "colter.dev status" } });
-    return { ok: r.ok, ms: Date.now() - t0, ts: Date.now() };
+    r.body?.cancel(); // only the status matters; release the connection
+    // any answer below 500 means the service is reachable (llm /v1/models answers 401 without a key)
+    return { ok: r.status < 500, ms: Date.now() - t0, ts: Date.now() };
   } catch {
     return { ok: false, ms: 0, ts: Date.now() };
   } finally {
     clearTimeout(timer);
   }
 }
-async function runHealth(env) {
+async function runHealth(env, ttl = 600) {
   const [llm, cp] = await Promise.all([checkUrl(CHECKS.llm), checkUrl(CHECKS.cp)]);
   const health = { llm, cp };
-  await env.REPOS.put("health", JSON.stringify(health), { expirationTtl: 600 }).catch(() => {});
+  await env.REPOS.put("health", JSON.stringify(health), { expirationTtl: ttl });
   return health;
 }
 function statusBadge(s) {
   if (!s) return '<i class="dot" style="background:var(--text-faint)"></i>checking…';
   const dot = `<i class="dot" style="background:${s.ok ? "var(--ok)" : "var(--bad)"}"></i>`;
   return `${dot}${s.ok ? "up" : "down"}`;
+}
+function serviceStatus(id, name, s) {
+  return `<span class="row__status" id="${id}" title="${name} health, checked from the edge${s ? " · " + s.ms + "ms" : ""}">${statusBadge(s)}</span>`;
+}
+
+// --- response headers ---
+// Report-only CSP: shows violations in the console without blocking anything. Once a deployed
+// page logs none, rename the header to Content-Security-Policy to enforce it.
+const CSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self' https://llm.colter.dev; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; form-action 'none'";
+// HTTP header eggs — for exactly the people who read headers
+function pageHeaders(headers) {
+  headers.set("X-Built-With", "a coding agent that ships itself"); // X-Powered-By is stripped by the zone's remove_x-powered-by managed transform
+  headers.set("X-Hire-Me", "hello@colter.dev");
+  headers.set("Content-Security-Policy-Report-Only", CSP);
+  headers.set("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=(), usb=(), serial=()");
+  return headers;
 }
 
 // --- hidden lore pages (easter eggs) ---
@@ -128,15 +180,8 @@ function lorePage(kind) {
       p.refs{font-size:.75rem;color:#8A7DA3;margin-top:1.4rem}a{color:#9D7BE0}
       a.back{display:inline-block;margin-top:1.8rem;font-size:.8rem;color:#8A7DA3;text-decoration:none;border:1px solid #2a2140;padding:.5rem 1rem;border-radius:999px}a.back:hover{color:#9D7BE0}
     </style></head><body><main><h1>${lore.title}</h1><p class="line">${lore.line}</p><p class="body">${lore.body}</p>${lore.refs}<a class="back" href="/">← back to colter.dev</a></main></body></html>`,
-    { headers: { "content-type": "text/html;charset=utf-8", "cache-control": "public, max-age=3600", "x-built-with": "a coding agent that ships itself", "x-hire-me": "hello@colter.dev" } },
+    { headers: pageHeaders(new Headers({ "content-type": "text/html;charset=utf-8", "cache-control": "public, max-age=3600" })) },
   );
-}
-
-// HTTP header eggs — for exactly the people who read headers
-function headerEggs(headers) {
-  headers.set("X-Built-With", "a coding agent that ships itself"); // X-Powered-By is stripped by the zone's remove_x-powered-by managed transform
-  headers.set("X-Hire-Me", "hello@colter.dev");
-  return headers;
 }
 
 export default {
@@ -167,37 +212,34 @@ export default {
     try {
       let html = await res.text();
       if (raw) {
-        const data = JSON.parse(raw);
-        const recent = Array.isArray(data) ? data : data.recent;   // old shape = bare array
-        const featured = Array.isArray(data) ? null : data.featured;
+        const { recent, featured } = JSON.parse(raw);
         if (Array.isArray(recent)) {
           // keep the markers in the SERVED html too, so the injection contract survives
-          html = html.replace(/<!--BEGIN_RECENT-->[\s\S]*?<!--END_RECENT-->/, `<!--BEGIN_RECENT-->${renderCards(recent)}<!--END_RECENT-->`);
+          html = swap(html, /<!--BEGIN_RECENT-->[\s\S]*?<!--END_RECENT-->/, `<!--BEGIN_RECENT-->${renderCards(recent)}<!--END_RECENT-->`);
         }
         if (featured) {
-          if (featured.emily) html = html.replace(/<p class="card__updated" id="featured-emily-updated">[^<]*<\/p>/, `<p class="card__updated" id="featured-emily-updated">updated ${relTime(featured.emily)}</p>`);
-          if (featured.coco) html = html.replace(/<p class="card__updated" id="featured-coco-updated">[^<]*<\/p>/, `<p class="card__updated" id="featured-coco-updated">updated ${relTime(featured.coco)}</p>`);
+          for (const name of FEATURED) {
+            if (featured[name]) html = swap(html, new RegExp(`<p class="card__updated" id="featured-${name}-updated">[^<]*<\\/p>`), `<p class="card__updated" id="featured-${name}-updated">updated ${relTime(featured[name])}</p>`);
+          }
         }
       }
       const colo = (req.cf && req.cf.colo) ? req.cf.colo : null;
-      if (colo) html = html.replace(/<span id="edge-colo">[^<]*<\/span>/, `<span id="edge-colo">${esc(colo)}</span>`);
-      html = html.replace(/<span id="edge-ms">[^<]*<\/span>/, `<span id="edge-ms">${Date.now() - t0}</span>`);
+      if (colo) html = swap(html, /<span id="edge-colo">[^<]*<\/span>/, `<span id="edge-colo">${esc(colo)}</span>`);
+      html = swap(html, /<span id="edge-ms">[^<]*<\/span>/, `<span id="edge-ms">${Date.now() - t0}</span>`);
       const sha = env.COMMIT_SHA ? String(env.COMMIT_SHA) : "";
       if (sha) {
-        html = html.replace(/<a id="deploy-sha"[^>]*>[^<]*<\/a>/,
+        html = swap(html, /<a id="deploy-sha"[^>]*>[^<]*<\/a>/,
           `<a id="deploy-sha" class="edge-link" href="https://github.com/ColterD/colter.dev/commit/${esc(sha)}" target="_blank" rel="noopener">${esc(sha)}</a>`);
       }
-      html = html.replace(/<span class="row__status" id="omniroute-status"[^>]*>[\s\S]*?<\/span>/,
-        `<span class="row__status" id="omniroute-status" title="OmniRoute health, checked from the edge${health && health.llm ? " · " + health.llm.ms + "ms" : ""}">${statusBadge(health && health.llm)}</span>`);
-      html = html.replace(/<span class="row__status" id="colterplus-status"[^>]*>[\s\S]*?<\/span>/,
-        `<span class="row__status" id="colterplus-status" title="Colter+ health, checked from the edge${health && health.cp ? " · " + health.cp.ms + "ms" : ""}">${statusBadge(health && health.cp)}</span>`);
+      html = swap(html, /<span class="row__status" id="omniroute-status"[^>]*>[\s\S]*?<\/span>/, serviceStatus("omniroute-status", "OmniRoute", health && health.llm));
+      html = swap(html, /<span class="row__status" id="colterplus-status"[^>]*>[\s\S]*?<\/span>/, serviceStatus("colterplus-status", "Colter+", health && health.cp));
       const headers = new Headers(res.headers);
       headers.set("Cache-Control", "public, max-age=60");
-      return new Response(html, { status: res.status, statusText: res.statusText, headers: headerEggs(headers) });
+      return new Response(html, { status: res.status, statusText: res.statusText, headers: pageHeaders(headers) });
     } catch {
       // degrade to the unmodified page — still carry the header eggs; keep the
       // original status so a 404/500 from assets isn't masked as 200
-      return new Response(fallback.body, { status: fallback.status, statusText: fallback.statusText, headers: headerEggs(new Headers(fallback.headers)) });
+      return new Response(fallback.body, { status: fallback.status, statusText: fallback.statusText, headers: pageHeaders(new Headers(fallback.headers)) });
     }
   },
   async scheduled(_event, env, ctx) {
@@ -211,8 +253,7 @@ export default {
         console.error("cron buildRepos failed:", err && err.message);
       }
       try {
-        const [llm, cp] = await Promise.all([checkUrl(CHECKS.llm), checkUrl(CHECKS.cp)]);
-        await env.REPOS.put("health", JSON.stringify({ llm, cp }), { expirationTtl: 7200 });
+        await runHealth(env, 7200);
       } catch (err) {
         console.error("cron health checks failed:", err && err.message);
       }

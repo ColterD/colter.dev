@@ -17,7 +17,9 @@ reviews:
   sequence_diagrams: false          # tiny static site; diagrams are noise
   estimate_code_review_effort: true
   auto_review:
-    enabled: true
+    # Manual only: comment `@coderabbitai review` on a PR when it is ready, so the
+    # hourly free review quota is not spent on every push.
+    enabled: false
     drafts: false
   path_instructions:
     - path: "worker.js"
@@ -47,8 +49,9 @@ reviews:
   path_filters:
     - "!public/fonts/**"            # vendored font binary
     - "!public/og.png"              # generated asset; source of truth is og.html
-  unit_tests:
-    enabled: false                  # no test framework on this site (yet)
+  finishing_touches:
+    unit_tests:
+      enabled: false                # no test generation: tests here are hand-written node:test
 
 chat:
   auto_reply: true

@@ -6,10 +6,10 @@ A starfield-styled personal homepage built as a **Cloudflare Worker + Static Ass
 
 ## Features
 
-- ✨ **Starfield background** — white-star majority with rare royal-purple stars, slow drift, occasional comets (paused under reduced-motion; user-toggleable)
+- ✨ **Starfield background** — white-star majority with rare royal-purple stars, slow drift, occasional comets (starts paused when the OS asks for reduced motion; user-toggleable)
 - 📌 **Featured Projects** — `emily` + `coco` pinned with their taglines (emily cites Morris 2023 + Feng 2025 in the footer)
 - 🔄 **Most Recently Updated** — the owner's top-3 recently-*pushed* GitHub repos (private included), SSR'd by the Worker with build-status dot, commit SHA, and relative time; refreshed by cron every 10 min, graceful static fallback if GitHub is unreachable
-- ⌨️ **Command palette** — visible search bar under the socials (also `⌘K` / `Ctrl+K`); fuzzy-searches services, projects, socials, actions, and live repo cards
+- ⌨️ **Command palette** — `⌘K` / `Ctrl+K` or the search button (bottom-left, for touch); fuzzy-searches services, projects, socials, actions, and live repo cards
 - 🎨 **Five themes** — Regal (default, royal purple), Dracula, Nord, Catppuccin Macchiato, Tokyo Night — canonical palettes, WCAG-AA-checked
 - ♿ **Display & accessibility panel** — animations toggle, accent-star color, card opacity, per-type text size (Title/Tagline/Body), all persisted
 - 🖼️ **OG/social card** — every share gets the starfield+comet card ([og.png](public/og.png), regenerated from [og.html](og.html))
@@ -36,10 +36,11 @@ Ranking uses GitHub's `pushed_at` (`sort=pushed`, re-ranked client-side) — `up
 worker.js               Worker: SSR tracker + colo stamp + cron
 wrangler.toml           Worker config (assets, KV binding, cron, custom domain)
 public/                 Static assets (served as-is)
-  index.html  styles.css  starfield.js  settings.js  command.js
+  index.html  styles.css  boot.js  main.js  ui.js  starfield.js  settings.js  command.js  eastereggs.js
   og.png                Social card (generated from og.html)
   llms.txt  privacy.txt  robots.txt  humans.txt  .well-known/security.txt
 og.html                 Source for regenerating public/og.png (1200×630)
+scripts/tests/          Worker tests (node --test, no dependencies)
 docs/                   feature-ideas.md (researched backlog)
 ```
 
@@ -50,7 +51,15 @@ cp .dev.vars.example .dev.vars    # add a GitHub token (see the file for least-p
 npx wrangler dev
 ```
 
-The tracker only needs a **fine-grained PAT, read-only** (Metadata + Contents + Commit statuses), scoped to the repos you want listed — never a classic full-`repo` token.
+The tracker only needs a **fine-grained PAT, read-only** (Metadata + Contents + Commit statuses), scoped to the repos you want listed — never a classic full-`repo` token. Build dots for Actions-only repos come from check runs, which fine-grained PATs cannot read on private repos (GitHub App tokens only); public repos work without extra permissions.
+
+## Tests
+
+```bash
+node --test scripts/tests/*.test.mjs
+```
+
+Covers the HTML injection contract, health-check semantics and build-state lookup. `deploy.sh` runs them first.
 
 ## Deploy
 
@@ -61,7 +70,7 @@ npx wrangler login      # interactive, from your own machine
 
 For CI/non-interactive deploys, prefer a **scoped `CLOUDFLARE_API_TOKEN`** (My Profile → API Tokens → "Edit Cloudflare Workers" template). `CLOUDFLARE_API_KEY` + `CLOUDFLARE_EMAIL` (the Global API Key) is a legacy option — avoid it where a scoped token will do.
 
-CI on PRs: CodeQL + Semgrep; CodeRabbit reviews every PR (see [.coderabbit.yaml](.coderabbit.yaml)). All review conversations must be resolved before squash-merge (branch-enforced).
+CI on PRs: CodeQL (GitHub default setup) + Semgrep; CodeRabbit reviews every PR (see [.coderabbit.yaml](.coderabbit.yaml)). All review conversations must be resolved before squash-merge (branch-enforced).
 
 ## Fonts
 
@@ -70,3 +79,7 @@ Self-hosted [Lexend](https://www.lexend.com/) variable woff2 (OFL licensed).
 ## More ideas
 
 The researched feature backlog lives in [docs/feature-ideas.md](docs/feature-ideas.md).
+
+## Security headers
+
+The Worker sends a `Content-Security-Policy-Report-Only` header (no inline scripts are used) plus a `Permissions-Policy`. After a deploy, check the browser console on the live page: when it shows no CSP violations, rename the header to `Content-Security-Policy` in `worker.js` to enforce it.

@@ -7,15 +7,7 @@
   const root = input.closest(".command");
 
   const openUrl = (u) => window.open(u, "_blank", "noopener");
-  const esc = (s) => (s || "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
-
-  function toast(msg) {
-    const t = document.createElement("div");
-    t.className = "toast"; t.textContent = msg;
-    document.body.appendChild(t);
-    requestAnimationFrame(() => t.classList.add("show"));
-    setTimeout(() => { t.classList.remove("show"); setTimeout(() => t.remove(), 220); }, 1500);
-  }
+  const toast = (msg) => window.colterToast(msg, 1500);
   async function copy(txt, msg) { try { await navigator.clipboard.writeText(txt); toast(msg); } catch { toast("Copy failed"); } }
   const openSettings = () => document.getElementById("settings-btn")?.click();
 
@@ -33,19 +25,19 @@
     { label: "Display & accessibility", hint: "settings", run: openSettings },
   ];
   // also index the SSR'd recent-repo cards
+  const motionOff = () => document.documentElement.classList.contains("anim-off") || window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const scrollToCard = (title) => title?.closest(".card")?.scrollIntoView({ behavior: motionOff() ? "auto" : "smooth", block: "center" });
   function recentRepos() {
     const out = [];
     document.querySelectorAll("#repo-cards .card__title").forEach((t) => {
       const name = t.textContent.trim();
-      const card = t.closest(".card");
-      if (name && card) out.push({ label: name, hint: "recent", run: () => card.scrollIntoView({ behavior: "smooth", block: "center" }) });
+      if (name && t.closest(".card")) out.push({ label: name, hint: "recent", run: () => scrollToCard(t) });
     });
     return out;
   }
   const allCmds = () => STATIC.concat(recentRepos());
   function jumpCard(name) {
-    const t = [...document.querySelectorAll(".card__title")].find((x) => x.textContent.trim().toLowerCase() === name);
-    t?.closest(".card")?.scrollIntoView({ behavior: "smooth", block: "center" });
+    scrollToCard([...document.querySelectorAll(".card__title")].find((x) => x.textContent.trim().toLowerCase() === name));
   }
 
   let matches = [];
@@ -66,9 +58,18 @@
   function render(q) {
     matches = fuzzy(q, allCmds());
     active = 0;
-    list.innerHTML = matches.map((c, i) =>
-      `<li class="command__opt${i === 0 ? " active" : ""}" role="option" id="cmd-opt-${i}" data-i="${i}" aria-selected="${i === 0 ? "true" : "false"}"><span class="label">${esc(c.label)}</span><span class="hint">${esc(c.hint || "")}</span></li>`
-    ).join("");
+    list.replaceChildren(...matches.map((c, i) => {
+      const li = document.createElement("li");
+      li.className = "command__opt" + (i === 0 ? " active" : "");
+      li.setAttribute("role", "option");
+      li.id = "cmd-opt-" + i;
+      li.dataset.i = i;
+      li.setAttribute("aria-selected", i === 0 ? "true" : "false");
+      const label = document.createElement("span"); label.className = "label"; label.textContent = c.label;
+      const hint = document.createElement("span"); hint.className = "hint"; hint.textContent = c.hint || "";
+      li.append(label, hint);
+      return li;
+    }));
     // Only open the dropdown when the input actually has focus (click/tab/Cmd+K) —
     // never on page load, even though default matches are pre-populated.
     const open = matches.length > 0 && document.activeElement === input;
@@ -85,7 +86,7 @@
     input.setAttribute("aria-activedescendant", "cmd-opt-" + active);
     list.querySelector(".active")?.scrollIntoView({ block: "nearest" });
   }
-  function runActive() { if (matches[active]) { const fn = matches[active].run; clear(); fn(); } }
+  function runActive() { if (matches[active]) { const fn = matches[active].run; closeCmd(); fn(); } }
   function clear() { input.value = ""; render(""); list.classList.remove("open"); input.setAttribute("aria-expanded", "false"); input.blur(); }
 
   input.addEventListener("input", () => render(input.value));
@@ -106,6 +107,7 @@
   function openCmd() {
     if (!root.classList.contains("open")) opener = document.activeElement;
     root.classList.add("open"); root.inert = false;
+    cmdBtn?.setAttribute("aria-expanded", "true");
     input.focus(); input.select(); render(input.value);
   }
   function closeCmd() {
@@ -113,6 +115,7 @@
     clear();
     input.removeAttribute("aria-activedescendant"); // clear() may re-render default matches and re-set it
     root.classList.remove("open"); root.inert = true;
+    cmdBtn?.setAttribute("aria-expanded", "false");
     // return focus to whatever opened the palette so keyboard users keep their place
     if (opener && focusInside) opener.focus();
     opener = null;
@@ -123,8 +126,14 @@
       root.classList.contains("open") ? closeCmd() : openCmd();
     }
   });
+  // the on-screen search button (touch users have no Cmd/Ctrl+K) toggles the palette too
+  const cmdBtn = document.getElementById("cmd-btn");
+  cmdBtn?.addEventListener("click", () => {
+    root.classList.contains("open") ? closeCmd() : openCmd();
+    cmdBtn.setAttribute("aria-expanded", root.classList.contains("open") ? "true" : "false");
+  });
   document.addEventListener("click", (e) => {
-    if (root.classList.contains("open") && !root.contains(e.target)) closeCmd();
+    if (root.classList.contains("open") && !root.contains(e.target) && !cmdBtn?.contains(e.target)) closeCmd();
   });
 
   render("");
