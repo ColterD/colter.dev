@@ -1,16 +1,7 @@
 // colter.dev — easter eggs: Konami → Emily comet storm, window.colter console CLI, tab-title play.
 // Deliberately non-enumerable on window so DevTools eager-evaluation doesn't spam output.
 (() => {
-  const esc = (s) => String(s).replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]));
-
-  function toast(msg) {
-    const t = document.createElement("div");
-    t.className = "toast"; t.textContent = msg;
-    t.setAttribute("role", "status"); t.setAttribute("aria-live", "polite");
-    document.body.appendChild(t);
-    requestAnimationFrame(() => t.classList.add("show"));
-    setTimeout(() => { t.classList.remove("show"); setTimeout(() => t.remove(), 220); }, 1800);
-  }
+  const toast = (msg) => window.colterToast(msg);
 
   // 1. Konami code (↑↑↓↓←→←→BA) → Emily boot: a comet storm + a console line.
   //    Entering it twice within 6s engages warp.
@@ -24,8 +15,8 @@
       const now = performance.now();
       const isWarp = now - lastKonami < 6000;
       lastKonami = now;
-      if (window.starfield && window.starfield.burst && !isWarp) window.starfield.burst(14);
-      if (isWarp && window.starfield && window.starfield.warp) {
+      if (!isWarp) window.starfield?.burst?.(14);
+      if (isWarp && window.starfield?.warp) {
         window.starfield.warp();
         console.log("%cwarp engaged. hold on.", "color:#9D7BE0;font:600 14px Lexend,system-ui,sans-serif");
         toast("warp engaged");
@@ -55,16 +46,17 @@
       return PROJECTS.map(([n, d]) => `${n} — ${d}`).join("\n");
     },
     emily(msg) {
-      const m = msg ? ` you said: "${esc(msg)}"` : "";
-      return `emily — We're stuck at 'agentic.' Emily is what comes after.${m}\nrefs: arxiv.org/abs/2311.02462 · arxiv.org/abs/2506.12469`;
+      const m = msg ? ` you said: "${msg}"` : "";
+      return `emily — ${PROJECTS[0][1]}${m}\nrefs: arxiv.org/abs/2311.02462 · arxiv.org/abs/2506.12469`;
     },
     async status() {
       const t0 = performance.now();
       const ctrl = new AbortController();
       const timer = setTimeout(() => ctrl.abort(), 6000);
       try {
-        const r = await fetch("https://llm.colter.dev/v1/models", { signal: ctrl.signal, headers: { "User-Agent": "colter.dev cli" } });
-        return `OmniRoute ${r.ok ? "up" : "degraded"} · ${Math.round(performance.now() - t0)}ms (llm.colter.dev)`;
+        // no-cors: llm.colter.dev sends no CORS headers on GET, so the response is opaque; resolving means reachable
+        await fetch("https://llm.colter.dev/v1/models", { signal: ctrl.signal, mode: "no-cors" });
+        return `OmniRoute up · ${Math.round(performance.now() - t0)}ms (llm.colter.dev)`;
       } catch {
         return "OmniRoute unreachable";
       } finally {

@@ -12,9 +12,9 @@
 
   const WHITE = "255, 255, 255";
   let accentRGB = "157, 123, 224";   // rare stars + comets + accent-lit features
-  let enabled = true;
+  let enabled = !window.matchMedia("(prefers-reduced-motion: reduce)").matches; // reduced motion starts paused
   let w = 0, h = 0, stars = [], shooters = [];
-  let raf = 0, lastShoot = 0, running = false, lastT = 0;
+  let raf = 0, lastShoot = 0, running = false, lastT = 0, resizeTimer = 0;
   let burstTimers = [];
   let warpStart = -1e9;              // timestamp of last warp trigger
   const mouse = { x: 0, y: 0, active: false };
@@ -117,7 +117,7 @@
         const { ctx, stars, dt } = F;
         const R = Math.max(70, Math.min(w, h) * 0.12), CORE = 7;
         for (const s of stars) {
-          let dx = s.x - this.cx, dy = s.y - this.cy;
+          const dx = s.x - this.cx, dy = s.y - this.cy;
           const d = Math.hypot(dx, dy);
           if (d > R || d < 1) continue;
           // swirl: angular speed falls off with distance; push keeps stars out of the core
@@ -379,7 +379,7 @@
   function stop() { running = false; cancelAnimationFrame(raf); }
   function render() { stop(); if (enabled) start(); else paintStatic(); }
 
-  window.addEventListener("resize", () => { clearTimeout(build._rt); build._rt = setTimeout(() => { build(); render(); }, 150); });
+  window.addEventListener("resize", () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(() => { build(); render(); }, 150); });
   document.addEventListener("visibilitychange", () => { if (!enabled) return; if (document.hidden) stop(); else start(); });
   window.addEventListener("pointermove", (e) => { mouse.x = e.clientX; mouse.y = e.clientY; mouse.active = true; }, { passive: true });
 

@@ -14,6 +14,8 @@ if [ -n "$(git status --porcelain)" ]; then
   exit 1
 fi
 
+node --test scripts/tests/ >&2 || { echo "ERROR: Worker tests failed — not deploying." >&2; exit 1; }
+
 SHA="$(git rev-parse --short HEAD)"
 echo "deploying commit ${SHA}"
 exec npx wrangler deploy --var "COMMIT_SHA:${SHA}"

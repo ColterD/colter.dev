@@ -10,7 +10,7 @@ routes = [{ pattern = "colter.dev", custom_domain = true }]
 [assets]
 directory = "./public"
 binding = "ASSETS"
-not_found_handling = "single-page-application"
+not_found_handling = "none"   # unknown paths return a real 404, not the homepage with a 200
 run_worker_first = true
 
 # Live "Currently working on" tracker store
