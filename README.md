@@ -82,4 +82,4 @@ The researched feature backlog lives in [docs/feature-ideas.md](docs/feature-ide
 
 ## Security headers
 
-The Worker sends a `Content-Security-Policy-Report-Only` header (no inline scripts are used) plus a `Permissions-Policy`. After a deploy, check the browser console on the live page: when it shows no CSP violations, rename the header to `Content-Security-Policy` in `worker.js` to enforce it.
+The Worker sends an enforced `Content-Security-Policy` header (no inline scripts are used) plus a `Permissions-Policy`. The policy allows Cloudflare Web Analytics (`static.cloudflareinsights.com`, `cloudflareinsights.com`), which the edge injects. After changing it, check the browser console on the live page for violations.
