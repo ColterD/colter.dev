@@ -5,12 +5,19 @@
   // each theme's default accent-star color (switching theme resets stars to this; user can re-tweak)
   const THEME_STAR = { regal: "#9D7BE0", dracula: "#BD93F9", nord: "#88C0D0", catppuccin: "#C6A0F6", tokyonight: "#BB9AF7" };
   const THEME_NAME = { regal: "Regal", dracula: "Dracula", nord: "Nord", catppuccin: "Catppuccin", tokyonight: "Tokyo Night" };
-  // animations start off for visitors whose OS asks for reduced motion
-  const defaults = { theme: "regal", anim: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "off" : "on", star: "#9D7BE0", cardAlpha: 0.7, scaleTitle: 1, scaleTagline: 1, scaleBody: 1 };
+  // Animations start off for visitors whose OS asks for reduced motion. The choice is saved only once the
+  // visitor toggles it (animOverride), so changing another setting does not freeze today's OS preference.
+  const osAnim = () => (window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "off" : "on");
+  const defaults = { theme: "regal", star: "#9D7BE0", cardAlpha: 0.7, scaleTitle: 1, scaleTagline: 1, scaleBody: 1 };
 
-  const read = () => { try { return Object.assign({}, defaults, JSON.parse(localStorage.getItem(LS) || "{}")); } catch { return { ...defaults }; } };
-  const write = (s) => { try { localStorage.setItem(LS, JSON.stringify(s)); } catch { /* storage blocked: the setting still applies for this session */ } };
-  let state = read();
+  const stored = (() => { try { return JSON.parse(localStorage.getItem(LS) || "{}") || {}; } catch { return {}; } })();
+  let animOverride = stored.anim === "on" || stored.anim === "off";
+  const write = (s) => {
+    const out = { ...s };
+    if (!animOverride) delete out.anim;
+    try { localStorage.setItem(LS, JSON.stringify(out)); } catch { /* storage blocked: the setting still applies for this session */ }
+  };
+  let state = { ...defaults, ...stored, anim: animOverride ? stored.anim : osAnim() };
 
   const hexToRgb = (h) => {
     const m = /^#?([0-9a-f]{6})$/i.exec((h || "").trim());
@@ -38,10 +45,22 @@
     const panel = document.getElementById("settings-panel");
     if (!btn || !panel) return;
 
-    const open = () => { panel.inert = false; panel.classList.add("open"); btn.setAttribute("aria-expanded", "true"); setTimeout(() => panel.querySelector("button, input, select")?.focus(), 30); };
+    const open = () => {
+      panel.inert = false; panel.classList.add("open"); btn.setAttribute("aria-expanded", "true");
+      // start on the selected theme swatch (the radiogroup's tab stop), not the first one
+      setTimeout(() => (panel.querySelector('.swatch[aria-checked="true"]') || panel.querySelector("button, input, select"))?.focus(), 30);
+    };
     const close = () => { panel.classList.remove("open"); btn.setAttribute("aria-expanded", "false"); panel.inert = true; btn.focus(); };
     btn.addEventListener("click", () => panel.classList.contains("open") ? close() : open());
     document.addEventListener("keydown", (e) => { if (e.key === "Escape" && panel.classList.contains("open")) close(); });
+    // focus trap (design-spec §4): Tab and Shift+Tab wrap inside the open panel
+    panel.addEventListener("keydown", (e) => {
+      if (e.key !== "Tab") return;
+      const stops = [...panel.querySelectorAll("button, input, select")].filter((el) => el.tabIndex >= 0 && !el.disabled);
+      const first = stops[0], last = stops[stops.length - 1];
+      if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+      else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+    });
 
     const set = (patch) => { state = { ...state, ...patch }; write(state); apply(); syncSwatches(); };
 
@@ -66,7 +85,7 @@
     }
     syncControls();
 
-    animEl.addEventListener("change", () => set({ anim: animEl.checked ? "on" : "off" }));
+    animEl.addEventListener("change", () => { animOverride = true; set({ anim: animEl.checked ? "on" : "off" }); });
     starEl.addEventListener("input", () => set({ star: starEl.value }));
     cardEl.addEventListener("input", () => { set({ cardAlpha: parseFloat(cardEl.value) }); updateLabels(); });
     for (const s of SCALES) s.el.addEventListener("input", () => { set({ [s.key]: parseFloat(s.el.value) }); updateLabels(); });
@@ -113,7 +132,8 @@
     }
 
     document.getElementById("set-reset").addEventListener("click", () => {
-      state = { ...defaults }; write(state);
+      animOverride = false;
+      state = { ...defaults, anim: osAnim() }; write(state);
       syncControls(); apply(); syncSwatches();
     });
 

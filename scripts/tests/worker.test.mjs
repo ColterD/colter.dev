@@ -2,6 +2,7 @@
 // Run: node --test scripts/tests/*.test.mjs   (no dependencies; fakes ASSETS, KV and GitHub)
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import worker from "../../worker.js";
 
 const PAGE = [
@@ -15,13 +16,19 @@ const PAGE = [
 ].join("");
 const UP = { ok: true, ms: 12, ts: 1 };
 
-function env({ repos, health, kv = {} } = {}) {
+// repos: a raw string; health: an object. Both seed the canonical (cron-owned) keys.
+// Writes land in `kv` (key -> value) and `kv.ttl` (key -> expirationTtl). seed: extra raw keys to read.
+function env({ repos, health, kv = {}, seed = {}, getFails = false, assets } = {}) {
+  const store = { ...seed };
+  if (repos !== undefined) store.repos = repos;
+  if (health !== undefined) store.health = JSON.stringify(health);
+  kv.ttl = kv.ttl || {};
   return {
     COMMIT_SHA: "abc1234",
-    ASSETS: { fetch: async () => new Response(PAGE, { headers: { "content-type": "text/html" } }) },
+    ASSETS: { fetch: assets || (async () => new Response(PAGE, { headers: { "content-type": "text/html" } })) },
     REPOS: {
-      get: async (key) => (key === "repos" ? repos ?? null : health ?? null),
-      put: async (key, value) => { kv[key] = value; },
+      get: async (key) => { if (getFails) throw new Error("kv down"); return key in store ? store[key] : kv[key] ?? null; },
+      put: async (key, value, opts) => { kv[key] = value; kv.ttl[key] = opts?.expirationTtl; },
     },
   };
 }
@@ -126,9 +133,164 @@ for (const runs of ["limited-429", "limited-403", "limited-secondary", "server-e
   test(`check-runs ${runs} keeps the previous cache`, async () => {
     const kv = {};
     const c = ctx();
-    const e = { ...env({ kv }), GITHUB_TOKEN: "t" };
-    await withFetch(github({ status: { total_count: 0, state: "pending" }, runs }), async () => { await worker.scheduled({}, e, c); await Promise.all(c.jobs); });
-    assert.equal(kv.repos, undefined);
+    const e = { ...env({ kv, seed: { repos: '{"recent":[],"featured":{}}' } }), GITHUB_TOKEN: "t" };
+    const gh = github({ status: { total_count: 0, state: "pending" }, runs });
+    const seen = [];
+    await withFetch(async (url) => { seen.push(new URL(url).pathname); return gh(url); }, async () => { await worker.scheduled({}, e, c); await Promise.all(c.jobs); });
+    assert.ok(seen.some((p) => p.endsWith("/check-runs")), "the failing endpoint was reached");
+    assert.equal(kv.repos, undefined, "the previous snapshot is not overwritten");
     assert.ok(kv.health, "the health check still runs");
   });
 }
+
+// ---- cache ownership, KV failure, asset handling, malformed data ----
+const NOW = () => new Date().toISOString();
+const reposJson = (recent = [], featured = {}) => JSON.stringify({ recent, featured });
+const card = (name) => ({ name, private: true, description: "d", pushed: NOW(), sha: "abc", state: "success" });
+// GitHub for the repo fixtures plus UP for the two health probes
+const everything = (calls = []) => async (url) => {
+  calls.push(url);
+  return new URL(url).hostname === "api.github.com" ? github({ status: { total_count: 1, state: "success" }, runs: [] })(url) : new Response("ok");
+};
+const requestWith = (path, init) => new Request("https://colter.dev" + path, init);
+
+test("a cold request fills only the :cold keys, never the cron-owned ones", async () => {
+  const kv = {};
+  const c = ctx();
+  const e = { ...env({ kv }), GITHUB_TOKEN: "t" };
+  await withFetch(everything(), async () => { await worker.fetch(requestWith("/"), e, c); await Promise.all(c.jobs); });
+  assert.equal(kv.repos, undefined);
+  assert.equal(kv.health, undefined);
+  assert.ok(kv["repos:cold"] && kv["health:cold"]);
+  assert.equal(kv.ttl["repos:cold"], 600);
+  assert.equal(kv.ttl["health:cold"], 600);
+});
+
+test("the cron writes the canonical keys with the long TTL", async () => {
+  const kv = {};
+  const c = ctx();
+  const e = { ...env({ kv }), GITHUB_TOKEN: "t" };
+  await withFetch(everything(), async () => { await worker.scheduled({}, e, c); await Promise.all(c.jobs); });
+  assert.equal(kv.ttl.repos, 7200);
+  assert.equal(kv.ttl.health, 7200);
+});
+
+test("a warm :cold snapshot is rendered without calling GitHub", async () => {
+  const calls = [];
+  const e = { ...env({ seed: { "repos:cold": reposJson([card("fromcold")]), "health:cold": JSON.stringify({ llm: UP, cp: UP }) } }), GITHUB_TOKEN: "t" };
+  const html = await withFetch(everything(calls), () => render(e));
+  assert.match(html, /fromcold/);
+  assert.equal(calls.length, 0);
+});
+
+test("a KV outage serves the page without any GitHub or probe traffic", async () => {
+  const calls = [];
+  const c = ctx();
+  const e = { ...env({ getFails: true }), GITHUB_TOKEN: "t" };
+  const res = await withFetch(everything(calls), () => worker.fetch(requestWith("/"), e, c));
+  assert.equal(res.status, 200);
+  assert.match(await res.text(), /id="deploy-sha"[^>]*>abc1234</);
+  await Promise.all(c.jobs);
+  assert.equal(calls.length, 0);
+  assert.equal(c.jobs.length, 0);
+});
+
+test("rendered HTML drops the template's validators and never forwards the client's", async () => {
+  let forwarded;
+  const assets = async (req) => {
+    forwarded = req.headers.get("if-none-match");
+    return new Response(PAGE, { headers: { "content-type": "text/html", etag: '"tpl"', "last-modified": "Mon, 01 Jan 2024 00:00:00 GMT", "content-length": "5" } });
+  };
+  const res = await worker.fetch(requestWith("/", { headers: { "if-none-match": '"tpl"' } }), env({ assets, repos: reposJson([card("x")]), health: { llm: UP, cp: UP } }), ctx());
+  assert.equal(forwarded, null);
+  for (const h of ["etag", "last-modified", "content-length"]) assert.equal(res.headers.get(h), null, h);
+  assert.equal(res.headers.get("cache-control"), "public, max-age=60");
+});
+
+test("a rejected ASSETS call returns an uncached 503", async () => {
+  const assets = async () => { throw new Error("assets down"); };
+  const res = await worker.fetch(requestWith("/"), env({ assets }), ctx());
+  assert.equal(res.status, 503);
+  assert.equal(res.headers.get("cache-control"), "no-store");
+});
+
+test("a non-200 HTML answer from ASSETS passes through untouched", async () => {
+  const kv = {};
+  const c = ctx();
+  const assets = async () => new Response("<html>bad</html>", { status: 503, headers: { "content-type": "text/html", "cache-control": "no-store" } });
+  const res = await worker.fetch(requestWith("/"), env({ assets, kv }), c);
+  assert.equal(res.status, 503);
+  assert.equal(res.headers.get("cache-control"), "no-store");
+  assert.equal(await res.text(), "<html>bad</html>");
+  assert.equal(c.jobs.length, 0);
+});
+
+test("static assets and unknown paths pass through with their own status", async () => {
+  const assets = async (req) => new URL(req.url).pathname === "/styles.css" ? new Response("a{}", { headers: { "content-type": "text/css", "cache-control": "max-age=999" } }) : new Response("nope", { status: 404 });
+  const css = await worker.fetch(requestWith("/styles.css"), env({ assets }), ctx());
+  assert.equal(css.headers.get("cache-control"), "max-age=999");
+  assert.equal((await worker.fetch(requestWith("/missing"), env({ assets }), ctx())).status, 404);
+});
+
+test("an empty repository keeps its card and does not fail the batch", async () => {
+  const kv = {};
+  const c = ctx();
+  const other = { ...REPO, name: "ok", full_name: "o/ok" };
+  const empty = { ...REPO, name: "empty", full_name: "o/empty", pushed_at: new Date(Date.now() + 1000).toISOString() };
+  const fake = async (url) => {
+    const path = new URL(url).pathname;
+    if (path === "/user/repos") return Response.json([empty, other]);
+    if (path === "/repos/o/empty/commits/main") return Response.json({ message: "Git Repository is empty." }, { status: 409 });
+    return github({ status: { total_count: 1, state: "success" }, runs: [] })(url);
+  };
+  await withFetch(fake, async () => { await worker.scheduled({}, { ...env({ kv }), GITHUB_TOKEN: "t" }, c); await Promise.all(c.jobs); });
+  const recent = JSON.parse(kv.repos).recent;
+  assert.deepEqual(recent.map((r) => [r.name, r.sha, r.state]), [["empty", "", null], ["ok", "1234567", "success"]]);
+});
+
+test("a malformed repo cache only costs the tracker, not the other slots", async () => {
+  for (const repos of ["{", '{"recent":[null]}', '{"recent":"x"}']) {
+    const html = await render(env({ repos, health: { llm: UP, cp: UP } }));
+    assert.match(html, /id="deploy-sha"[^>]*>abc1234</, repos);
+    assert.match(html, /id="omniroute-status"[^>]*>.*up<\/span>/, repos);
+  }
+});
+
+test("the old bare-array cache format still renders", async () => {
+  const html = await render(env({ repos: JSON.stringify([card("legacy")]), health: { llm: UP, cp: UP } }));
+  assert.match(html, /legacy/);
+});
+
+test("lore pages are served by the Worker without touching ASSETS", async () => {
+  let touched = 0;
+  const assets = async () => { touched++; return new Response("x", { status: 404 }); };
+  for (const [kind, title] of [["emily", "emily · colter.dev"], ["coco", "coco · colter.dev"]]) {
+    const res = await worker.fetch(requestWith("/" + kind), env({ assets }), ctx());
+    assert.equal(res.status, 200);
+    const html = await res.text();
+    assert.ok(html.includes(`<title>${title}</title>`));
+    assert.ok(html.includes('href="/"'));
+  }
+  assert.equal(touched, 0);
+});
+
+test("the edge location comes from the request", async () => {
+  const req = requestWith("/");
+  Object.defineProperty(req, "cf", { value: { colo: "DFW" } });
+  const html = await (await worker.fetch(req, env({ health: { llm: UP, cp: UP } }), ctx())).text();
+  assert.match(html, /<span id="edge-colo">DFW<\/span>/);
+});
+
+test("the real index.html exposes every slot the Worker fills", async () => {
+  const page = readFileSync(new URL("../../public/index.html", import.meta.url), "utf8");
+  const assets = async () => new Response(page, { headers: { "content-type": "text/html" } });
+  const pushed = new Date(Date.now() - 2 * 3600e3).toISOString();
+  const html = await (await worker.fetch(requestWith("/"), env({ assets, repos: reposJson([card("tracked")], { emily: pushed, coco: pushed }), health: { llm: UP, cp: UP } }), ctx())).text();
+  assert.match(html, /tracked/);
+  assert.match(html, /id="featured-emily-updated">updated 2h ago</);
+  assert.match(html, /id="featured-coco-updated">updated 2h ago</);
+  assert.match(html, /id="omniroute-status"[^>]*>.*up<\/span>/);
+  assert.match(html, /id="colterplus-status"[^>]*>.*up<\/span>/);
+  assert.match(html, /id="deploy-sha"[^>]*>abc1234</);
+  assert.match(html, /id="edge-ms">\d+</);
+});

@@ -59,7 +59,7 @@ The tracker only needs a **fine-grained PAT, read-only** (Metadata + Contents + 
 node --test scripts/tests/*.test.mjs
 ```
 
-Covers the HTML injection contract, health-check semantics and build-state lookup. `deploy.sh` runs them first.
+Covers the HTML injection contract, cache ownership and KV-failure behaviour, asset handling, health-check semantics and build-state lookup. `deploy.sh` runs them first.
 
 ## Deploy
 
@@ -70,7 +70,7 @@ npx wrangler login      # interactive, from your own machine
 
 For CI/non-interactive deploys, prefer a **scoped `CLOUDFLARE_API_TOKEN`** (My Profile → API Tokens → "Edit Cloudflare Workers" template). `CLOUDFLARE_API_KEY` + `CLOUDFLARE_EMAIL` (the Global API Key) is a legacy option — avoid it where a scoped token will do.
 
-CI on PRs: CodeQL (GitHub default setup) + Semgrep; CodeRabbit reviews every PR (see [.coderabbit.yaml](.coderabbit.yaml)). All review conversations must be resolved before squash-merge (branch-enforced).
+CI on PRs: CodeQL (GitHub default setup) + Semgrep; CodeRabbit reviews on request only: comment `@coderabbitai review` on a PR (automatic review is off to save the free quota; see [.coderabbit.yaml](.coderabbit.yaml)). All review conversations must be resolved before squash-merge (branch-enforced).
 
 ## Fonts
 

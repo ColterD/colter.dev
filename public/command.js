@@ -9,7 +9,11 @@
   const openUrl = (u) => window.open(u, "_blank", "noopener");
   const toast = (msg) => window.colterToast(msg, 1500);
   async function copy(txt, msg) { try { await navigator.clipboard.writeText(txt); toast(msg); } catch { toast("Copy failed"); } }
-  const openSettings = () => document.getElementById("settings-btn")?.click();
+  // open (never toggle) the settings panel: running this while it is already open must not close it
+  const openSettings = () => {
+    const b = document.getElementById("settings-btn");
+    if (b && b.getAttribute("aria-expanded") !== "true") b.click();
+  };
 
   const STATIC = [
     { label: "OmniRoute", hint: "service", run: () => openUrl("https://llm.colter.dev/") },
@@ -95,7 +99,6 @@
     if (e.key === "ArrowDown") { e.preventDefault(); setActive(active + 1); }
     else if (e.key === "ArrowUp") { e.preventDefault(); setActive(active - 1); }
     else if (e.key === "Enter") { e.preventDefault(); runActive(); }
-    else if (e.key === "Escape") { closeCmd(); }
   });
   list.addEventListener("click", (e) => { const opt = e.target.closest(".command__opt"); if (opt) { active = +opt.dataset.i; runActive(); } });
   list.addEventListener("mousemove", (e) => { const opt = e.target.closest(".command__opt"); if (opt) setActive(+opt.dataset.i); });
@@ -124,7 +127,14 @@
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
       e.preventDefault();
       root.classList.contains("open") ? closeCmd() : openCmd();
+    } else if (e.key === "Escape" && root.classList.contains("open")) {
+      closeCmd(); // from any control, not only the input
     }
+  });
+  // Tabbing out of the palette closes it instead of leaving the overlay open behind the page
+  root.addEventListener("focusout", (e) => {
+    const to = e.relatedTarget;
+    if (root.classList.contains("open") && to && !root.contains(to) && !cmdBtn?.contains(to)) closeCmd();
   });
   // the on-screen search button (touch users have no Cmd/Ctrl+K) toggles the palette too
   const cmdBtn = document.getElementById("cmd-btn");

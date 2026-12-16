@@ -3,8 +3,8 @@
 # separate terms of service, privacy policy, and support
 # documentation.
 
-# This workflow file requires a free account on Semgrep.dev to
-# manage rules, file ignores, notifications, and more.
+# Rules come from the Semgrep registry (no account needed). A free Semgrep.dev account can
+# be added later to manage rules, file ignores, notifications, and more.
 #
 # See https://semgrep.dev/docs
 
@@ -36,10 +36,9 @@ jobs:
       # Checkout project source (pinned to the v7 tag commit)
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-      # Scan with the project's configuration on https://semgrep.dev/manage
-      - run: semgrep ci --sarif-output=semgrep.sarif
-        env:
-          SEMGREP_APP_TOKEN: ${{ secrets.SEMGREP_APP_TOKEN }}
+      # Scan with Semgrep's default rule set. `semgrep ci` needs a Semgrep.dev login (SEMGREP_APP_TOKEN,
+      # not set on this repo) and writes no SARIF without one, so use `scan`: no account, no secret.
+      - run: semgrep scan --config auto --sarif --output semgrep.sarif
 
       # Upload SARIF file generated in previous step (pinned to the v4 tag commit)
       - name: Upload SARIF file
