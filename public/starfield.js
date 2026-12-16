@@ -379,7 +379,14 @@
   function stop() { running = false; cancelAnimationFrame(raf); }
   function render() { stop(); if (enabled) start(); else paintStatic(); }
 
-  window.addEventListener("resize", () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(() => { build(); render(); }, 150); });
+  // Touch browsers fire "resize" when the address bar shows or hides: same width, height off by
+  // roughly 50-120px. Rebuilding then would re-seed every star mid-scroll, so keep the sky as it is.
+  const coarsePointer = window.matchMedia("(pointer: coarse)");
+  const isToolbarResize = () => coarsePointer.matches && window.innerWidth === w && Math.abs(window.innerHeight - h) < 200;
+  window.addEventListener("resize", () => {
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(() => { if (isToolbarResize()) return; build(); render(); }, 150);
+  });
   document.addEventListener("visibilitychange", () => { if (!enabled) return; if (document.hidden) stop(); else start(); });
   window.addEventListener("pointermove", (e) => { mouse.x = e.clientX; mouse.y = e.clientY; mouse.active = true; }, { passive: true });
 
