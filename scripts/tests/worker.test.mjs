@@ -1,5 +1,5 @@
 // Worker behaviour: HTML injection contract, health semantics, build-state lookup.
-// Run: node --test scripts/tests/   (no dependencies; fakes ASSETS, KV and GitHub)
+// Run: node --test scripts/tests/*.test.mjs   (no dependencies; fakes ASSETS, KV and GitHub)
 import test from "node:test";
 import assert from "node:assert/strict";
 import worker from "../../worker.js";

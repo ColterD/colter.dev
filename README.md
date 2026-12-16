@@ -56,7 +56,7 @@ The tracker only needs a **fine-grained PAT, read-only** (Metadata + Contents + 
 ## Tests
 
 ```bash
-node --test scripts/tests/
+node --test scripts/tests/*.test.mjs
 ```
 
 Covers the HTML injection contract, health-check semantics and build-state lookup. `deploy.sh` runs them first.
