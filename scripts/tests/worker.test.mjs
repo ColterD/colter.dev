@@ -56,9 +56,11 @@ test("SSR fills every slot the page exposes", async () => {
   assert.match(html, /id="edge-ms">\d+</);
 });
 
-test("page responses carry the header eggs, CSP report-only and permissions policy", async () => {
+test("page responses carry the header eggs, CSP and permissions policy", async () => {
   const res = await worker.fetch(new Request("https://colter.dev/"), env({ health: { llm: UP, cp: UP } }), ctx());
-  for (const h of ["x-built-with", "x-hire-me", "content-security-policy-report-only", "permissions-policy"]) assert.ok(res.headers.get(h), h);
+  for (const h of ["x-built-with", "x-hire-me", "content-security-policy", "permissions-policy"]) assert.ok(res.headers.get(h), h);
+  assert.equal(res.headers.get("content-security-policy-report-only"), null, "CSP is enforced, not report-only");
+  assert.match(res.headers.get("content-security-policy"), /script-src 'self' https:\/\/static\.cloudflareinsights\.com/);
   assert.equal((await worker.fetch(new Request("https://colter.dev/emily"), env(), ctx())).status, 200);
 });
 

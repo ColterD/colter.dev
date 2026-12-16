@@ -145,14 +145,14 @@ function serviceStatus(id, name, s) {
 }
 
 // --- response headers ---
-// Report-only CSP: shows violations in the console without blocking anything. Once a deployed
-// page logs none, rename the header to Content-Security-Policy to enforce it.
-const CSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self' https://llm.colter.dev; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; form-action 'none'";
+// Enforced CSP. The two cloudflareinsights hosts are Cloudflare Web Analytics, which the edge
+// injects into pages; without them the browser blocks its beacon.
+const CSP = "default-src 'self'; script-src 'self' https://static.cloudflareinsights.com; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self' https://llm.colter.dev https://cloudflareinsights.com; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; form-action 'none'";
 // HTTP header eggs — for exactly the people who read headers
 function pageHeaders(headers) {
   headers.set("X-Built-With", "a coding agent that ships itself"); // X-Powered-By is stripped by the zone's remove_x-powered-by managed transform
   headers.set("X-Hire-Me", "hello@colter.dev");
-  headers.set("Content-Security-Policy-Report-Only", CSP);
+  headers.set("Content-Security-Policy", CSP);
   headers.set("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=(), usb=(), serial=()");
   return headers;
 }
