@@ -90,7 +90,8 @@ function github({ status, runs }) {
     if (path.endsWith("/commits/main")) return Response.json({ sha: "1234567890" });
     if (path.endsWith("/status")) return Response.json(status);
     if (path.endsWith("/check-runs")) {
-      if (runs === "forbidden") return new Response("{}", { status: 403 });
+      if (runs === "forbidden") return Response.json({ message: "Resource not accessible by personal access token" }, { status: 403 });
+      if (runs === "limited-secondary") return Response.json({ message: "You have exceeded a secondary rate limit." }, { status: 403, headers: { "x-ratelimit-remaining": "42" } });
       if (runs === "limited-429") return new Response("{}", { status: 429 });
       if (runs === "limited-403") return new Response("{}", { status: 403, headers: { "x-ratelimit-remaining": "0" } });
       if (runs === "server-error") return new Response("{}", { status: 502 });
@@ -108,6 +109,7 @@ for (const [name, gh, expected] of [
   ["Actions-only, one failed", { status: { total_count: 0, state: "pending" }, runs: [{ status: "completed", conclusion: "failure" }] }, "failure"],
   ["no statuses and no runs", { status: { total_count: 0, state: "pending" }, runs: [] }, null],
   ["check-runs not permitted", { status: { total_count: 0, state: "pending" }, runs: "forbidden" }, null],
+  ["more runs than the page cap can read, failure on the last page", { status: { total_count: 0, state: "pending" }, runs: Array.from({ length: 6 }, (_, i) => Array.from({ length: 100 }, () => ({ status: "completed", conclusion: i === 5 ? "failure" : "success" }))) }, null],
   ["a failure on page 2 of the check runs", { status: { total_count: 0, state: "pending" }, runs: [Array.from({ length: 100 }, () => ({ status: "completed", conclusion: "success" })), [{ status: "completed", conclusion: "failure" }]] }, "failure"],
 ]) {
   test(`build state: ${name}`, async () => {
@@ -120,7 +122,7 @@ for (const [name, gh, expected] of [
 }
 
 // a throttled or failing GitHub must fail the whole batch so the previous cache survives
-for (const runs of ["limited-429", "limited-403", "server-error"]) {
+for (const runs of ["limited-429", "limited-403", "limited-secondary", "server-error"]) {
   test(`check-runs ${runs} keeps the previous cache`, async () => {
     const kv = {};
     const c = ctx();
