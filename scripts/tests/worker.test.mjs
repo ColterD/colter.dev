@@ -294,3 +294,18 @@ test("the real index.html exposes every slot the Worker fills", async () => {
   assert.match(html, /id="deploy-sha"[^>]*>abc1234</);
   assert.match(html, /id="edge-ms">\d+</);
 });
+
+test("fonts get a week-long cache; other assets keep their own headers", async () => {
+  const assets = async (req) => new Response("bytes", {
+    headers: { "cache-control": "public, max-age=0, must-revalidate", etag: "\"x\"" },
+  });
+  const font = await worker.fetch(requestWith("/fonts/lexend-var.woff2"), env({ assets }), ctx());
+  assert.equal(font.status, 200);
+  assert.equal(font.headers.get("cache-control"), "public, max-age=604800");
+  assert.equal(font.headers.get("etag"), "\"x\"");
+  const css = await worker.fetch(requestWith("/styles.css"), env({ assets }), ctx());
+  assert.equal(css.headers.get("cache-control"), "public, max-age=0, must-revalidate");
+  const missing = await worker.fetch(requestWith("/fonts/nope.woff2"), env({ assets: async () => new Response("no", { status: 404 }) }), ctx());
+  assert.equal(missing.status, 404);
+  assert.notEqual(missing.headers.get("cache-control"), "public, max-age=604800");
+});

@@ -251,6 +251,13 @@ export default {
     } catch {
       return new Response("Service temporarily unavailable", { status: 503, headers: { "content-type": "text/plain;charset=utf-8", "cache-control": "no-store" } });
     }
+    // Font files never change under the same name, but are not content-hashed: cache for a week
+    // instead of the asset default (max-age=0, revalidate on every visit).
+    if (url.pathname.startsWith("/fonts/") && (res.status === 200 || res.status === 304)) {
+      res = new Response(res.body, res);
+      res.headers.set("cache-control", "public, max-age=604800");
+      return res;
+    }
     const ct = res.headers.get("content-type") || "";
     if (!isHome || res.status !== 200 || !ct.includes("text/html")) return res;
 
