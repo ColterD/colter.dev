@@ -221,3 +221,31 @@ test("console help shows projects as a call", () => {
   assert.match(src, /colter\.projects\(\)/);
   assert.doesNotMatch(src, /colter\.projects(?!\()/);
 });
+
+// --- tap targets (WCAG 2.2 target size, 24px minimum; 44px for the round buttons) ----------------
+const rule = (selector) => {
+  const m = CSS.match(new RegExp(`${selector.replace(/[.[\]()*+?^$|\\]/g, "\\$&")}\\s*\\{([^}]*)\\}`));
+  assert.ok(m, `rule ${selector} exists`);
+  return m[1];
+};
+
+test("round social buttons are 44px", () => {
+  assert.match(rule(".social"), /width:\s*44px;\s*height:\s*44px/);
+});
+
+test("card title links grow their hit area with an ::after box", () => {
+  assert.match(rule(".card__title a"), /position:\s*relative/);
+  assert.match(rule(".card__title a::after"), /inset:\s*-7px -4px/);
+});
+
+test("citation links sit far enough apart that their hit areas do not overlap", () => {
+  const gap = Number(rule(".cite a").match(/margin-left:\s*([\d.]+)em/)[1]);
+  const [, side] = rule(".cite a::after").match(/inset:\s*-?\d+px -(\d+)px/);
+  // 12px citation text: the gap between two link boxes must exceed both overhangs
+  assert.ok(gap * 12 > 2 * Number(side), `gap ${gap}em vs overhang ${side}px`);
+});
+
+test("the settings switch and sliders are at least 24px tall", () => {
+  assert.match(rule(".switch"), /height:\s*24px/);
+  assert.match(rule('.settings-slider input[type="range"]'), /height:\s*24px/);
+});
