@@ -47,22 +47,26 @@ async function gh(path, token) {
   if (!r.ok) {
     const err = new Error("GH " + r.status + " " + path);
     err.status = r.status;
-    // 429, or a 403 that carries rate-limit headers, means the shared token is throttled (not "no permission")
-    err.rateLimited = r.status === 429 || (r.status === 403 && (r.headers.get("x-ratelimit-remaining") === "0" || r.headers.has("retry-after")));
+    // A 403 is "no access" only when GitHub says so. Rate limits (primary and secondary) also answer
+    // 403, sometimes with no rate-limit headers, so every other 403 stays an error.
+    if (r.status === 403) err.noAccess = /not accessible|permission/i.test((await r.json().catch(() => null))?.message || "");
     throw err;
   }
   return r.json();
 }
-// Every check run for a commit (GitHub pages them 30 at a time by default; capped at 5 x 100).
+// Every check run for a commit (GitHub pages them 30 at a time by default; read 100 per page, at
+// most 5 pages). Returns null when the cap leaves runs unread: a partial list could hide a failure.
 async function checkRuns(fullName, sha, token) {
   const runs = [];
+  let total = 0;
   for (let page = 1; page <= 5; page++) {
     const r = await gh(`/repos/${fullName}/commits/${sha}/check-runs?per_page=100&page=${page}`, token);
     const got = r.check_runs || [];
     runs.push(...got);
-    if (!got.length || runs.length >= (r.total_count || 0)) break;
+    total = r.total_count || 0;
+    if (!got.length || runs.length >= total) break;
   }
-  return runs;
+  return runs.length >= total ? runs : null;
 }
 // Build state for one commit. The combined /status endpoint only knows legacy commit statuses
 // and answers "pending" when there are none (Actions-only repos), so fall back to check runs.
@@ -75,10 +79,10 @@ async function buildState(fullName, sha, token) {
   } catch (err) {
     // No access to check runs on this repo: show no dot. Anything else (rate limit, 5xx, timeout)
     // must fail the whole batch so the cron keeps the previous cache instead of overwriting it.
-    if (err.status === 404 || (err.status === 403 && !err.rateLimited)) return null;
+    if (err.status === 404 || err.noAccess) return null;
     throw err;
   }
-  if (!runs.length) return null;
+  if (!runs?.length) return null;
   if (runs.some((c) => c.status !== "completed")) return "pending";
   return runs.every((c) => ["success", "neutral", "skipped"].includes(c.conclusion)) ? "success" : "failure";
 }
