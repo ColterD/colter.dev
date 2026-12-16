@@ -44,15 +44,40 @@ async function gh(path, token) {
     headers: { Authorization: "Bearer " + token, "User-Agent": "colter.dev", Accept: "application/vnd.github+json" },
     signal: AbortSignal.timeout(8000), // a slow GitHub must not hang the page render
   });
-  if (!r.ok) throw new Error("GH " + r.status + " " + path);
+  if (!r.ok) {
+    const err = new Error("GH " + r.status + " " + path);
+    err.status = r.status;
+    // 429, or a 403 that carries rate-limit headers, means the shared token is throttled (not "no permission")
+    err.rateLimited = r.status === 429 || (r.status === 403 && (r.headers.get("x-ratelimit-remaining") === "0" || r.headers.has("retry-after")));
+    throw err;
+  }
   return r.json();
+}
+// Every check run for a commit (GitHub pages them 30 at a time by default; capped at 5 x 100).
+async function checkRuns(fullName, sha, token) {
+  const runs = [];
+  for (let page = 1; page <= 5; page++) {
+    const r = await gh(`/repos/${fullName}/commits/${sha}/check-runs?per_page=100&page=${page}`, token);
+    const got = r.check_runs || [];
+    runs.push(...got);
+    if (!got.length || runs.length >= (r.total_count || 0)) break;
+  }
+  return runs;
 }
 // Build state for one commit. The combined /status endpoint only knows legacy commit statuses
 // and answers "pending" when there are none (Actions-only repos), so fall back to check runs.
 async function buildState(fullName, sha, token) {
   const st = await gh(`/repos/${fullName}/commits/${sha}/status`, token);
   if (st && st.total_count) return st.state || null;
-  const runs = (await gh(`/repos/${fullName}/commits/${sha}/check-runs`, token).catch(() => null))?.check_runs || [];
+  let runs;
+  try {
+    runs = await checkRuns(fullName, sha, token);
+  } catch (err) {
+    // No access to check runs on this repo: show no dot. Anything else (rate limit, 5xx, timeout)
+    // must fail the whole batch so the cron keeps the previous cache instead of overwriting it.
+    if (err.status === 404 || (err.status === 403 && !err.rateLimited)) return null;
+    throw err;
+  }
   if (!runs.length) return null;
   if (runs.some((c) => c.status !== "completed")) return "pending";
   return runs.every((c) => ["success", "neutral", "skipped"].includes(c.conclusion)) ? "success" : "failure";

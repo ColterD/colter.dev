@@ -87,7 +87,15 @@ function github({ status, runs }) {
     if (path === "/user/repos") return Response.json([REPO]);
     if (path.endsWith("/commits/main")) return Response.json({ sha: "1234567890" });
     if (path.endsWith("/status")) return Response.json(status);
-    if (path.endsWith("/check-runs")) return runs === "forbidden" ? new Response("{}", { status: 403 }) : Response.json({ check_runs: runs });
+    if (path.endsWith("/check-runs")) {
+      if (runs === "forbidden") return new Response("{}", { status: 403 });
+      if (runs === "limited-429") return new Response("{}", { status: 429 });
+      if (runs === "limited-403") return new Response("{}", { status: 403, headers: { "x-ratelimit-remaining": "0" } });
+      if (runs === "server-error") return new Response("{}", { status: 502 });
+      const pages = Array.isArray(runs[0]) ? runs : [runs];            // a list of pages, or one page
+      const page = Number(new URL(url).searchParams.get("page") || 1);
+      return Response.json({ total_count: pages.flat().length, check_runs: pages[page - 1] || [] });
+    }
     return new Response("{}", { status: 404 });
   };
 }
@@ -98,6 +106,7 @@ for (const [name, gh, expected] of [
   ["Actions-only, one failed", { status: { total_count: 0, state: "pending" }, runs: [{ status: "completed", conclusion: "failure" }] }, "failure"],
   ["no statuses and no runs", { status: { total_count: 0, state: "pending" }, runs: [] }, null],
   ["check-runs not permitted", { status: { total_count: 0, state: "pending" }, runs: "forbidden" }, null],
+  ["a failure on page 2 of the check runs", { status: { total_count: 0, state: "pending" }, runs: [Array.from({ length: 100 }, () => ({ status: "completed", conclusion: "success" })), [{ status: "completed", conclusion: "failure" }]] }, "failure"],
 ]) {
   test(`build state: ${name}`, async () => {
     const kv = {};
@@ -105,5 +114,17 @@ for (const [name, gh, expected] of [
     const e = { ...env({ kv }), GITHUB_TOKEN: "t" };
     await withFetch(github(gh), async () => { await worker.scheduled({}, e, c); await Promise.all(c.jobs); });
     assert.equal(JSON.parse(kv.repos).recent[0].state, expected);
+  });
+}
+
+// a throttled or failing GitHub must fail the whole batch so the previous cache survives
+for (const runs of ["limited-429", "limited-403", "server-error"]) {
+  test(`check-runs ${runs} keeps the previous cache`, async () => {
+    const kv = {};
+    const c = ctx();
+    const e = { ...env({ kv }), GITHUB_TOKEN: "t" };
+    await withFetch(github({ status: { total_count: 0, state: "pending" }, runs }), async () => { await worker.scheduled({}, e, c); await Promise.all(c.jobs); });
+    assert.equal(kv.repos, undefined);
+    assert.ok(kv.health, "the health check still runs");
   });
 }
