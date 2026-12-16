@@ -1,4 +1,6 @@
 .wrangler/
+# agent tool state (an untracked folder would also make deploy.sh refuse)
+/.omc/
 node_modules/
 .DS_Store
 *.log
