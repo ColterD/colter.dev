@@ -20,8 +20,10 @@
   <meta name="twitter:image:alt" content="Colter Dahlberg — Systems Engineering · AI · Open Source, on a starfield with a purple comet" />
   <meta name="color-scheme" content="dark" />
   <meta name="theme-color" content="#0E0A1A" />
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cdefs%3E%3ClinearGradient id='t' x1='16' y1='0' x2='0' y2='16' gradientUnits='userSpaceOnUse'%3E%3Cstop stop-color='%239D7BE0'/%3E%3Cstop offset='1' stop-color='%239D7BE0' stop-opacity='0'/%3E%3C/linearGradient%3E%3C/defs%3E%3Cpath d='M14 2.2L4 12' stroke='url(%23t)' stroke-width='2.4' stroke-linecap='round'/%3E%3Ccircle cx='14' cy='2.2' r='2.2' fill='%239D7BE0'/%3E%3C/svg%3E" />
-  <link rel="apple-touch-icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3.5' fill='%230E0A1A'/%3E%3Cpath d='M13 3L5 11' stroke='%239D7BE0' stroke-width='2' stroke-linecap='round'/%3E%3Ccircle cx='13' cy='3' r='1.8' fill='%239D7BE0'/%3E%3C/svg%3E" />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cdefs%3E%3ClinearGradient id='t' x1='16' y1='0' x2='0' y2='16' gradientUnits='userSpaceOnUse'%3E%3Cstop stop-color='%239D7BE0'/%3E%3Cstop offset='1' stop-color='%239D7BE0' stop-opacity='0'/%3E%3C/linearGradient%3E%3C/defs%3E%3Cpath d='M14 2.2L4 12' stroke='url(%23t)' stroke-width='2.4' stroke-linecap='round'/%3E%3Ccircle cx='14' cy='2.2' r='2.2' fill='%239D7BE0'/%3E%3C/svg%3E" />
+  <link rel="icon" href="/favicon.ico" sizes="32x32" />
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+  <link rel="manifest" href="/manifest.webmanifest" />
   <link rel="preload" href="/fonts/lexend-var.woff2" as="font" type="font/woff2" crossorigin />
   <script src="boot.js"></script>
   <link rel="stylesheet" href="styles.css" />
@@ -55,13 +57,13 @@
       <a class="row" href="https://llm.colter.dev/" target="_blank" rel="noopener">
         <span class="row__icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="19" r="2.4"/><circle cx="18" cy="5" r="2.4"/><path d="M8.1 17.9 16 8 M12 19h6 M6 5H4"/></svg></span>
         <span class="row__text"><span class="row__title">OmniRoute</span><span class="row__sub">One endpoint, every model</span></span>
-        <span class="row__status" id="omniroute-status" title="OmniRoute health, checked from the edge"><i class="dot" style="background:var(--text-faint)"></i>checking…</span>
+        <span class="row__status" id="omniroute-status" title="OmniRoute health, checked from the edge"><i class="dot dot--idle"></i>checking…</span>
         <span class="row__arrow" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17 17 7 M9 7h8v8"/></svg></span>
       </a>
       <a class="row" href="https://colter.plus" target="_blank" rel="noopener">
         <span class="row__icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="5" width="17" height="14" rx="2.2"/><path d="M10.2 9.2 15 12l-4.8 2.8z"/></svg></span>
         <span class="row__text"><span class="row__title">Colter+</span><span class="row__sub">Self-hosted streaming library</span></span>
-        <span class="row__status" id="colterplus-status" title="Colter+ health, checked from the edge"><i class="dot" style="background:var(--text-faint)"></i>checking…</span>
+        <span class="row__status" id="colterplus-status" title="Colter+ health, checked from the edge"><i class="dot dot--idle"></i>checking…</span>
         <span class="row__arrow" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17 17 7 M9 7h8v8"/></svg></span>
       </a>
     </nav>
@@ -122,11 +124,11 @@
     <div class="settings-row settings-themes">
       <span class="settings-themes__label">Theme · <span class="theme-name" id="theme-name" aria-live="polite">Regal</span></span>
       <div class="theme-swatches" role="radiogroup" aria-label="Color theme">
-        <button type="button" class="swatch" role="radio" data-theme="regal" style="--s1:#0E0A1A;--s2:#9D7BE0" aria-label="Regal"></button>
-        <button type="button" class="swatch" role="radio" data-theme="dracula" style="--s1:#282A36;--s2:#BD93F9" aria-label="Dracula"></button>
-        <button type="button" class="swatch" role="radio" data-theme="nord" style="--s1:#2E3440;--s2:#88C0D0" aria-label="Nord"></button>
-        <button type="button" class="swatch" role="radio" data-theme="catppuccin" style="--s1:#24273A;--s2:#C6A0F6" aria-label="Catppuccin"></button>
-        <button type="button" class="swatch" role="radio" data-theme="tokyonight" style="--s1:#1A1B26;--s2:#7AA2F7" aria-label="Tokyo Night"></button>
+        <button type="button" class="swatch" role="radio" data-theme="regal" aria-label="Regal"></button>
+        <button type="button" class="swatch" role="radio" data-theme="dracula" aria-label="Dracula"></button>
+        <button type="button" class="swatch" role="radio" data-theme="nord" aria-label="Nord"></button>
+        <button type="button" class="swatch" role="radio" data-theme="catppuccin" aria-label="Catppuccin"></button>
+        <button type="button" class="swatch" role="radio" data-theme="tokyonight" aria-label="Tokyo Night"></button>
       </div>
     </div>
     <div class="settings-row">

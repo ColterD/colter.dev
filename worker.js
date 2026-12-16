@@ -17,8 +17,9 @@ function relTime(iso) {
   for (const [sec, u] of [[604800, "w"], [86400, "d"], [3600, "h"], [60, "m"]]) if (s >= sec) return Math.floor(s / sec) + u + " ago";
   return "just now";
 }
-function stateColor(state) {
-  return { success: "var(--ok)", failure: "var(--bad)", error: "var(--bad)", pending: "var(--warn)" }[state] || "var(--text-faint)";
+// Dot colors are CSS classes (styles.css), so the CSP can refuse inline styles.
+function stateClass(state) {
+  return { success: "dot--ok", failure: "dot--bad", error: "dot--bad", pending: "dot--warn" }[state] || "dot--idle";
 }
 
 function renderCards(repos) {
@@ -32,7 +33,7 @@ function renderCards(repos) {
       <div class="card__head">
         <span class="card__icon" aria-hidden="true">${REPO_ICON}</span>
         <span class="card__title">${esc(r.name)}</span>
-        <span class="card__meta" title="build: ${esc(stateLabel)}"><i class="dot" style="background:${stateColor(r.state)}"></i><code>${esc(r.sha || "—")}</code></span>
+        <span class="card__meta" title="build: ${esc(stateLabel)}"><i class="dot ${stateClass(r.state)}"></i><code>${esc(r.sha || "—")}</code></span>
         ${badge}
       </div>
       <p class="card__desc">${esc(desc)}</p>
@@ -198,9 +199,9 @@ async function readCache(env, key, parse) {
 const STALE_MS = 30 * 60e3;
 const isStale = (s) => !s || !Number.isFinite(s.ts) || Date.now() - s.ts > STALE_MS;
 function statusBadge(s) {
-  if (!s) return '<i class="dot" style="background:var(--text-faint)"></i>checking…';
-  if (isStale(s)) return '<i class="dot" style="background:var(--warn)"></i>stale';
-  const dot = `<i class="dot" style="background:${s.ok ? "var(--ok)" : "var(--bad)"}"></i>`;
+  if (!s) return '<i class="dot dot--idle"></i>checking…';
+  if (isStale(s)) return '<i class="dot dot--warn"></i>stale';
+  const dot = `<i class="dot ${s.ok ? "dot--ok" : "dot--bad"}"></i>`;
   return `${dot}${s.ok ? "up" : "down"}`;
 }
 function serviceStatus(id, name, s) {
@@ -215,7 +216,7 @@ function serviceStatus(id, name, s) {
 // --- response headers ---
 // Enforced CSP. The two cloudflareinsights hosts are Cloudflare Web Analytics, which the edge
 // injects into pages; without them the browser blocks its beacon.
-const CSP = "default-src 'self'; script-src 'self' https://static.cloudflareinsights.com; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self' https://llm.colter.dev https://cloudflareinsights.com; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; form-action 'none'";
+const CSP = "default-src 'self'; script-src 'self' https://static.cloudflareinsights.com; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self' https://llm.colter.dev https://cloudflareinsights.com; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; form-action 'none'";
 // HTTP header eggs — for exactly the people who read headers
 function pageHeaders(headers) {
   headers.set("X-Built-With", "a coding agent that ships itself"); // X-Powered-By is stripped by the zone's remove_x-powered-by managed transform
@@ -233,7 +234,14 @@ function withoutValidators(req) {
 }
 
 // --- hidden lore pages (easter eggs) ---
-function lorePage(kind) {
+function infoPage({ title, line, body, refs = "", status = 200, cache = "public, max-age=3600" }, method) {
+  const page = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>${title} · colter.dev</title><link rel="icon" href="/favicon.ico" sizes="32x32"><link rel="stylesheet" href="/lore.css"></head><body><main><h1>${title}</h1><p class="line">${line}</p><p class="body">${body}</p>${refs}<a class="back" href="/">← back to colter.dev</a></main></body></html>`;
+  return new Response(
+    method === "HEAD" ? null : page,
+    { status, headers: pageHeaders(new Headers({ "content-type": "text/html;charset=utf-8", "cache-control": cache })) },
+  );
+}
+function lorePage(kind, method) {
   const lore = {
     emily: {
       title: "emily",
@@ -248,23 +256,28 @@ function lorePage(kind) {
       refs: "",
     },
   }[kind];
-  return new Response(
-    `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>${lore.title} · colter.dev</title><style>
-      body{margin:0;min-height:100svh;display:flex;align-items:center;justify-content:center;background:#0E0A1A;color:#F3EEFA;font-family:'Lexend',system-ui,sans-serif;text-align:center;padding:2rem}
-      main{max-width:34rem}h1{font-size:2.2rem;margin:0}p.line{font-size:1.15rem;color:#C6B8DC;margin:.6rem 0 1rem}p.body{font-size:.95rem;line-height:1.6;color:#8A7DA3}
-      p.refs{font-size:.75rem;color:#8A7DA3;margin-top:1.4rem}a{color:#9D7BE0}
-      a.back{display:inline-block;margin-top:1.8rem;font-size:.8rem;color:#8A7DA3;text-decoration:none;border:1px solid #2a2140;padding:.5rem 1rem;border-radius:999px}a.back:hover{color:#9D7BE0}
-    </style></head><body><main><h1>${lore.title}</h1><p class="line">${lore.line}</p><p class="body">${lore.body}</p>${lore.refs}<a class="back" href="/">← back to colter.dev</a></main></body></html>`,
-    { headers: pageHeaders(new Headers({ "content-type": "text/html;charset=utf-8", "cache-control": "public, max-age=3600" })) },
-  );
+  return infoPage(lore, method);
 }
+// A mistyped page address gets a real 404 with a way home. The rule: a GET or HEAD whose last path
+// segment has no dot (encoded dots count) is a page; anything else (a missing script or image) keeps
+// the bare asset 404.
+const isRead = (req) => req.method === "GET" || req.method === "HEAD";
+const notFoundPage = (method) => infoPage({ title: "404", line: "Nothing lives at this address.", body: "The page you asked for does not exist. The homepage does.", status: 404, cache: "public, max-age=60" }, method);
+const wantsPage = (req, pathname) => isRead(req) && !/\.[^/]+$/.test(pathname.replace(/%2e/gi, "."));
 
 export default {
   async fetch(req, env, ctx) {
     const t0 = Date.now();
     const url = new URL(req.url);
-    if (url.pathname === "/emily" || url.pathname === "/coco") return lorePage(url.pathname.slice(1));
-    const isHome = url.pathname === "/" || url.pathname === "/index.html";
+    if (url.pathname === "/emily" || url.pathname === "/coco") return lorePage(url.pathname.slice(1), req.method);
+    // only a read of the homepage is rendered; other methods pass straight through ASSETS
+    const isHome = (url.pathname === "/" || url.pathname === "/index.html") && isRead(req);
+    // KV does not depend on the template: start both reads now so they overlap the ASSETS fetch.
+    // readCache never rejects, so an early 503 below cannot leave an unhandled rejection behind.
+    // Only "/" reads early: /index.html is normally redirected by ASSETS and would waste them.
+    const early = isHome && url.pathname === "/";
+    const repoRead = early ? readCache(env, "repos", parseRepos) : null;
+    const healthRead = early ? readCache(env, "health", parseHealth) : null;
     let res;
     try {
       // The homepage is rewritten below, so ask for the full page: a client's If-None-Match would
@@ -280,11 +293,12 @@ export default {
       res.headers.set("cache-control", "public, max-age=604800");
       return res;
     }
+    if (res.status === 404 && wantsPage(req, url.pathname)) return notFoundPage(req.method);
     const ct = res.headers.get("content-type") || "";
     if (!isHome || res.status !== 200 || !ct.includes("text/html")) return res;
 
     // a KV read error must never 500 the page, and must never trigger a synchronous GitHub rebuild
-    const cache = await readCache(env, "repos", parseRepos);
+    const cache = await (repoRead || readCache(env, "repos", parseRepos));
     let repos = cache.value;
     if (!repos && cache.ok) {
       let raw = null;
@@ -296,7 +310,7 @@ export default {
     }
     // Health checks NEVER block the render: on a KV miss the badges stay neutral
     // ("checking…") for this request while both checks fill KV in the background.
-    const hc = await readCache(env, "health", parseHealth);
+    const hc = await (healthRead || readCache(env, "health", parseHealth));
     const health = hc.value;
     if (!health && hc.ok) ctx.waitUntil(runHealth(env, 600, "health:cold").catch(() => {}));
     // clone before consuming: the fallback path needs an unread body

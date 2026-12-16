@@ -30,6 +30,11 @@ reviews:
         - GitHub API paths must handle non-OK responses and degrade gracefully.
         - Ranking must use pushed_at (sort=pushed + re-rank), never updated_at
           (GitHub does not keep updated_at in sync with pushes).
+        - The cron owns the canonical "repos" and "health" KV keys; requests may only fill
+          the ":cold" fallbacks. A KV read failure must never trigger a GitHub rebuild.
+        - The CSP is enforced and has no 'unsafe-inline': never emit style="" attributes or
+          <style> blocks (use CSS classes in public/styles.css or public/lore.css).
+        - A health snapshot older than STALE_MS must render "stale", never "up" or "down".
     - path: "public/**.js"
       instructions: |
         Vanilla JS, no framework, no build step — keep it that way.
@@ -41,14 +46,26 @@ reviews:
         - Color must flow through var(--accent) / color-mix, never hardcoded hex
           outside the theme definitions themselves.
         - WCAG AA (>=4.5:1 body text, >=3:1 large UI) on every theme.
+    - path: "scripts/tests/**"
+      instructions: |
+        node:test with no dependencies. Every behavior change needs a test that fails on the
+        old code. Browser scripts run in node:vm with fake DOM objects: keep fakes minimal.
+    - path: ".github/workflows/**"
+      instructions: |
+        Pin every action to a full commit SHA with a version comment; keep permissions at
+        contents: read unless a job needs more; no secrets in workflows.
     - path: "public/index.html"
       instructions: |
         - og/twitter meta must stay complete and in sync
           (og:image:alt mirrors twitter:image:alt).
         - Settings-panel controls need labels + aria wiring; keep inert semantics.
+        - No style="" attributes or <style> blocks: the CSP refuses inline styles.
   path_filters:
     - "!public/fonts/**"            # vendored font binary
     - "!public/og.png"              # generated asset; source of truth is og.html
+    - "!public/*.ico"               # generated icons
+    - "!public/icon-*.png"
+    - "!public/apple-touch-icon.png"
   finishing_touches:
     unit_tests:
       enabled: false                # no test generation: tests here are hand-written node:test
