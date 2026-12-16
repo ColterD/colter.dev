@@ -376,3 +376,75 @@ test("a snapshot with no check time is stale, not trusted", async () => {
   const html = await render(env({ repos: emptyRepos, health: { llm: { ok: true, ms: 12 }, cp: UP } }));
   assert.match(html, /id="omniroute-status"[^>]*>.*stale<\/span>/);
 });
+
+// --- hardening batch: 404 page, CSP without inline styles, parallel reads -------------------------
+const notFoundAssets = async () => new Response(null, { status: 404 });
+
+test("a mistyped page address gets an HTML 404 with a way home", async () => {
+  const res = await worker.fetch(new Request("https://colter.dev/nope"), env({ assets: notFoundAssets }), ctx());
+  assert.equal(res.status, 404);
+  assert.match(res.headers.get("content-type"), /text\/html/);
+  const html = await res.text();
+  assert.match(html, /href="\/">← back to colter\.dev/);
+  assert.match(html, /<meta name="robots" content="noindex">/);
+  assert.ok(res.headers.get("content-security-policy"));
+});
+
+test("a missing file (path with an extension) keeps the bare asset 404", async () => {
+  const res = await worker.fetch(new Request("https://colter.dev/missing.js"), env({ assets: notFoundAssets }), ctx());
+  assert.equal(res.status, 404);
+  assert.equal(await res.text(), "");
+});
+
+test("a POST to an unknown path is not answered with the page", async () => {
+  const res = await worker.fetch(new Request("https://colter.dev/nope", { method: "POST" }), env({ assets: notFoundAssets }), ctx());
+  assert.equal(await res.text(), "");
+});
+
+test("lore and 404 pages use the shared stylesheet, never an inline <style>", async () => {
+  for (const path of ["/emily", "/coco", "/nope"]) {
+    const html = await (await worker.fetch(new Request("https://colter.dev" + path), env({ assets: notFoundAssets }), ctx())).text();
+    assert.match(html, /<link rel="stylesheet" href="\/lore\.css">/, path);
+    assert.doesNotMatch(html, /<style|style="/, path);
+  }
+});
+
+test("the CSP refuses inline styles", async () => {
+  const res = await worker.fetch(new Request("https://colter.dev/"), env({ health: { llm: UP, cp: UP } }), ctx());
+  const csp = res.headers.get("content-security-policy");
+  assert.match(csp, /style-src 'self';/);
+  assert.doesNotMatch(csp, /unsafe-inline/);
+});
+
+test("rendered pages carry no inline style attributes, whatever the build or health state", async () => {
+  const states = ["success", "failure", "error", "pending", null];
+  const recent = states.map((state, i) => ({ name: "r" + i, private: false, description: "d", pushed: new Date().toISOString(), sha: "abc", state }));
+  const repos = JSON.stringify({ recent, featured: {} });
+  for (const health of [{ llm: UP, cp: { ok: false, ms: 0, ts: Date.now() } }, { llm: { ok: true, ms: 1, ts: 1 }, cp: UP }, undefined]) {
+    const html = await render(env({ repos, health }));
+    assert.doesNotMatch(html, /style="/);
+  }
+  const real = readFileSync(new URL("../../public/index.html", import.meta.url), "utf8");
+  assert.doesNotMatch(real, /style="|<style/, "the real template has no inline styles");
+});
+
+test("dot states map to CSS classes", async () => {
+  const repos = JSON.stringify({ recent: [{ name: "ok", private: false, description: "", pushed: new Date().toISOString(), sha: "abc", state: "success" }, { name: "bad", private: false, description: "", pushed: new Date().toISOString(), sha: "abc", state: "failure" }], featured: {} });
+  const html = await render(env({ repos, health: { llm: UP, cp: { ok: false, ms: 0, ts: Date.now() } } }));
+  assert.match(html, /class="dot dot--ok"/);
+  assert.match(html, /class="dot dot--bad"/);
+});
+
+test("the homepage starts its KV reads before the template fetch finishes", async () => {
+  let release;
+  const gate = new Promise((r) => { release = r; });
+  const reads = [];
+  const e = env({ health: { llm: UP, cp: UP }, repos: JSON.stringify({ recent: [], featured: {} }), assets: async () => { await gate; return new Response(PAGE, { headers: { "content-type": "text/html" } }); } });
+  const get = e.REPOS.get;
+  e.REPOS.get = async (key) => { reads.push(key); return get(key); };
+  const pending = worker.fetch(new Request("https://colter.dev/"), e, ctx());
+  await new Promise((r) => setTimeout(r, 20));
+  assert.deepEqual(reads.sort(), ["health", "repos"], "both reads began while the template fetch was still pending");
+  release();
+  assert.equal((await pending).status, 200);
+});

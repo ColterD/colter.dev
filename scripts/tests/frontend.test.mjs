@@ -3,7 +3,7 @@
 // Run: node --test scripts/tests/*.test.mjs   (no dependencies; the starfield runs in a vm with fakes)
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readFileSync, existsSync } from "node:fs";
 import vm from "node:vm";
 
 const read = (p) => readFileSync(new URL(`../../public/${p}`, import.meta.url), "utf8");
@@ -345,4 +345,38 @@ test("starfield: the pointer lets go when it leaves the page, the window loses f
   assert.ok(sky.rootListeners.pointerleave?.length, "pointerleave on the page");
   assert.ok(sky.listeners.blur?.length, "blur on the window");
   assert.doesNotThrow(() => sky.listeners.pointermove.forEach((fn) => fn({ pointerType: "touch", clientX: 5, clientY: 5 })));
+});
+
+// --- static assets the page advertises --------------------------------------------------------------
+const publicPath = (p) => new URL(`../../public/${p}`, import.meta.url);
+
+test("favicon, app icons, manifest and sitemap exist and are linked", () => {
+  const html = read("index.html");
+  for (const f of ["favicon.ico", "apple-touch-icon.png", "icon-192.png", "icon-512.png", "manifest.webmanifest", "sitemap.xml", "lore.css"]) {
+    assert.ok(existsSync(publicPath(f)), f);
+  }
+  assert.match(html, /<link rel="icon" href="\/favicon\.ico"/);
+  assert.match(html, /<link rel="apple-touch-icon" href="\/apple-touch-icon\.png"/);
+  assert.match(html, /<link rel="manifest" href="\/manifest\.webmanifest"/);
+});
+
+test("the web manifest is valid and every icon it names exists with the size it claims", () => {
+  const m = JSON.parse(read("manifest.webmanifest"));
+  assert.equal(m.start_url, "/");
+  assert.ok(m.icons.length >= 2);
+  for (const icon of m.icons) {
+    const png = readFileSync(publicPath(icon.src.slice(1)));
+    const [w, h] = [png.readUInt32BE(16), png.readUInt32BE(20)];
+    assert.equal(`${w}x${h}`, icon.sizes, icon.src);
+  }
+});
+
+test("the sitemap lists the homepage and robots.txt points at it", () => {
+  assert.match(read("sitemap.xml"), /<loc>https:\/\/colter\.dev\/<\/loc>/);
+  assert.match(read("robots.txt"), /^Sitemap: https:\/\/colter\.dev\/sitemap\.xml$/m);
+});
+
+test("status dot and swatch colors live in CSS classes and rules", () => {
+  for (const c of ["dot--ok", "dot--bad", "dot--warn", "dot--idle"]) assert.match(CSS, new RegExp(`\\.${c}\\s*\\{`));
+  for (const t of ["regal", "dracula", "nord", "catppuccin", "tokyonight"]) assert.match(CSS, new RegExp(`\\.swatch\\[data-theme="${t}"\\]\\s*\\{[^}]*--s1[^}]*--s2`));
 });
