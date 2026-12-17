@@ -16,6 +16,8 @@
   };
 
   const STATIC = [
+    { label: "LLM Inference Benchmark Lab", hint: "project", run: () => openUrl("https://github.com/ColterD/llm-inference-benchmark-lab") },
+    { label: "Agent Reliability Lab", hint: "project", run: () => openUrl("https://github.com/ColterD/agent-reliability-lab") },
     { label: "OmniRoute", hint: "service", run: () => openUrl("https://llm.colter.dev/") },
     { label: "Colter+", hint: "service", run: () => openUrl("https://colter.plus") },
     { label: "emily", hint: "project", run: () => jumpCard("emily") },
